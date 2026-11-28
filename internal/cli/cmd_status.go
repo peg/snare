@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -104,10 +105,23 @@ purgeDir:
 		if err != nil {
 			fatal(err)
 		}
-		if err := os.RemoveAll(dir); err != nil {
-			fatal(fmt.Errorf("removing ~/.snare: %w", err))
+		backups := filepath.Join(dir, "backups")
+		if left, _ := os.ReadDir(backups); len(left) > 0 {
+			items, _ := os.ReadDir(dir)
+			for _, e := range items {
+				if e.Name() != "backups" {
+					if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+						fatal(fmt.Errorf("removing ~/.snare: %w", err))
+					}
+				}
+			}
+			fmt.Printf("  ✓ ~/.snare/ removed except %s: it holds originals of files that still contain canaries.\n", backups)
+		} else {
+			if err := os.RemoveAll(dir); err != nil {
+				fatal(fmt.Errorf("removing ~/.snare: %w", err))
+			}
+			fmt.Println("  ✓ ~/.snare/ removed.")
 		}
-		fmt.Println("  ✓ ~/.snare/ removed.")
 	} else {
 		fmt.Println("  Config preserved at ~/.snare/ — run `snare arm` to re-arm.")
 		fmt.Println("  Run `snare disarm --purge` to also remove config.")

@@ -335,7 +335,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			p.ProfileName = sc + "-packages"
 		}
 		if bt == bait.TypePyPIUpload {
-			p.FakeToken, err = token.NewNPMToken()
+			p.FakeToken, err = token.NewPyPIToken()
 			if err != nil {
 				return p, err
 			}

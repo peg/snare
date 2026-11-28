@@ -183,7 +183,7 @@ export default {
           ctx.waitUntil(processAlert(match[1], metadata, env, ctx).catch(() =>
             console.error("ALERT_ERROR token=***")));
         }
-        return gif();
+        return decoyResponse(request, match[2] || "");
       }
       return new Response("not found", { status: 404 });
     } catch (error) {
@@ -830,6 +830,20 @@ function buildGenericPayload(event, meta, type, fromCloud) {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 
+
+// Answer clients that parse JSON the way their real server would, chosen from
+// the request alone so the reply never reveals whether a token is registered.
+const K8S_PATH = /^\/(?:api|apis|version|openapi)(?:[/?]|$)/;
+function decoyResponse(request, rest) {
+  const ua = request.headers.get("user-agent") || "";
+  const sub = rest.replace(/^\/proof\/[0-9a-f]{32}/, "");
+  if (K8S_PATH.test(sub) || /^kubectl\//i.test(ua)) {
+    return json({ kind: "Status", apiVersion: "v1", metadata: {}, status: "Failure",
+      message: "Unauthorized", reason: "Unauthorized", code: 401 }, 401);
+  }
+  if (/^(?:npm|pnpm|yarn)\//i.test(ua)) return json({ error: "Unauthorized" }, 401);
+  return gif();
+}
 
 function gif() {
   // 1x1 transparent GIF — smallest valid response

@@ -291,13 +291,23 @@ func NewK8sToken() (string, error) {
 }
 
 // NewNPMToken generates a realistic npm auth token.
-// Format: npm_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (36 hex chars)
+// Format: npm_ + 36 alphanumeric chars.
 func NewNPMToken() (string, error) {
-	b := make([]byte, 18)
-	if _, err := rand.Read(b); err != nil {
+	s, err := randString(36, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+	if err != nil {
 		return "", err
 	}
-	return "npm_" + hex.EncodeToString(b), nil
+	return "npm_" + s, nil
+}
+
+// NewPyPIToken generates a realistic PyPI API token: the fixed macaroon
+// prefix for the pypi.org location, then random base64url.
+func NewPyPIToken() (string, error) {
+	s, err := randString(160, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+	if err != nil {
+		return "", err
+	}
+	return "pypi-AgEIcHlwaS5vcmc" + s, nil
 }
 
 func base64url(data []byte) string {

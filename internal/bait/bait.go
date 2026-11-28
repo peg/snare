@@ -4,6 +4,8 @@ package bait
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -143,7 +145,7 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 	}
 
 	// Backup existing file before appending canary content.
-	// If snare crashes mid-operation, the user can restore from the .bak file.
+	// If snare crashes mid-operation, the user can restore from the backup.
 	if fileExists && mode == manifest.ModeAppend {
 		if err := writeBackup(targetPath); err != nil {
 			return nil, fmt.Errorf("creating backup of %s: %w", targetPath, err)
@@ -362,7 +364,7 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 		return fmt.Errorf("%s: canary ID still present after excision — duplicate entry? Use --force", c.Path)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".snare-tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
@@ -388,28 +390,42 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 	return nil
 }
 
-// BackupPath returns the .snare.bak path for a given file path.
-func BackupPath(path string) string {
-	return path + ".snare.bak"
+// BackupPath returns where the pre-plant copy of path is kept. Backups live
+// in the state directory so nothing beside the credential file names snare.
+func BackupPath(path string) (string, error) {
+	dir, err := manifest.Dir()
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(abs))
+	return filepath.Join(dir, "backups", hex.EncodeToString(sum[:8])+"-"+filepath.Base(abs)), nil
 }
 
-// writeBackup copies the contents of path to path.snare.bak.
-// The backup preserves the original file's permissions.
 func writeBackup(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(path)
+	bak, err := BackupPath(path)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(BackupPath(path), data, info.Mode())
+	if err := os.MkdirAll(filepath.Dir(bak), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(bak, data, 0600)
 }
 
-// removeBackup deletes the .snare.bak file if it exists.
+// removeBackup also clears the legacy .snare.bak left beside the file.
 func removeBackup(path string) {
-	_ = os.Remove(BackupPath(path))
+	if bak, err := BackupPath(path); err == nil {
+		_ = os.Remove(bak)
+	}
+	_ = os.Remove(path + ".snare.bak")
 }
 
 // DefaultPaths returns the standard target paths for each bait type.
