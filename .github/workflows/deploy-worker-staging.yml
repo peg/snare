@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Runs the job would skip get their own group, so they cannot cancel a real deploy.
+  # Runs the job would skip get their own group, so they cannot cancel a real
+  # deploy. Keep in sync with jobs.worker.if.
   group: >-
     ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
     (github.event.workflow_run.conclusion == 'success' &&
@@ -28,6 +29,7 @@ concurrency:
 jobs:
   worker:
     name: Deploy and smoke-test staging Worker
+    # Keep in sync with concurrency.group.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main') ||
