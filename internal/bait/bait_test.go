@@ -485,7 +485,7 @@ func TestRemoveModifiedContent(t *testing.T) {
 
 // TestBackupCreatedOnAppend verifies that a backup is created when appending.
 func TestBackupCreatedOnAppend(t *testing.T) {
-	dir := isolateHome(t)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -512,7 +512,7 @@ func TestBackupCreatedOnAppend(t *testing.T) {
 
 // TestBackupNotCreatedForNewFile verifies no backup for new files.
 func TestBackupNotCreatedForNewFile(t *testing.T) {
-	dir := isolateHome(t)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "sa.json")
 
 	params := testParams(t, bait.TypeGCP)
@@ -529,7 +529,7 @@ func TestBackupNotCreatedForNewFile(t *testing.T) {
 
 // TestBackupRemovedOnDisarm verifies backup is cleaned up after successful removal.
 func TestBackupRemovedOnDisarm(t *testing.T) {
-	dir := isolateHome(t)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -569,7 +569,7 @@ func TestBackupRemovedOnDisarm(t *testing.T) {
 
 // TestBackupNotCreatedOnDryRun verifies dry-run does not create a backup.
 func TestBackupNotCreatedOnDryRun(t *testing.T) {
-	dir := isolateHome(t)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -1028,12 +1028,17 @@ func TestRemoveAppendedThroughSymlink(t *testing.T) {
 	}
 }
 
-func isolateHome(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	return home
+// TestMain keeps backups written by Plant out of the real home directory.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "snare-bait-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }
 
 func backupPath(t *testing.T, path string) string {
@@ -1046,7 +1051,9 @@ func backupPath(t *testing.T, path string) string {
 }
 
 func TestBackupKeptOutsideTargetDir(t *testing.T) {
-	home := isolateHome(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".aws")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -1075,6 +1082,9 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 	}
 	if info, err := os.Stat(bak); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("backup stat = %v, %v; want 0600 file", info, err)
+	}
+	if info, err := os.Stat(filepath.Dir(bak)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
+		t.Fatalf("backups dir stat = %v, %v; want 0700", info, err)
 	}
 	c := manifest.Canary{ID: placed.TokenID, Path: placed.Path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
 	if err := bait.Remove(c, false, false); err != nil {

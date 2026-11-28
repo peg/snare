@@ -235,6 +235,16 @@ func TestNewK8sToken(t *testing.T) {
 	})
 }
 
+func TestNewPyPIToken(t *testing.T) {
+	tok, err := NewPyPIToken()
+	if err != nil {
+		t.Fatalf("NewPyPIToken: %v", err)
+	}
+	if !regexp.MustCompile(`^pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{160}$`).MatchString(tok) {
+		t.Errorf("unexpected format: %q", tok)
+	}
+}
+
 func TestNewNPMToken(t *testing.T) {
 	t.Run("format", func(t *testing.T) {
 		tok, err := NewNPMToken()

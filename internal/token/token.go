@@ -300,13 +300,14 @@ func NewNPMToken() (string, error) {
 	return "npm_" + s, nil
 }
 
-// NewPyPIToken generates a realistic PyPI API token (a pypi- macaroon).
+// NewPyPIToken generates a realistic PyPI API token: the fixed macaroon
+// prefix for the pypi.org location, then random base64url.
 func NewPyPIToken() (string, error) {
-	s, err := randString(110, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+	s, err := randString(160, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 	if err != nil {
 		return "", err
 	}
-	return "pypi-AgE" + s, nil
+	return "pypi-AgEIcHlwaS5vcmc" + s, nil
 }
 
 func base64url(data []byte) string {

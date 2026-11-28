@@ -61,6 +61,16 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	isTest := strings.HasPrefix(token, "snare-test-")
 
+	if body := decoyJSON(r, path); body != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store, max-age=0")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(body))
+		s.runAsync(func() { s.processAlert(token, ip, ua, method, path, now, isTest) })
+		return
+	}
+
 	// Return the pixel response immediately.
 	w.Header().Set("Content-Type", "image/gif")
 	w.Header().Set("Cache-Control", "no-store, max-age=0")
@@ -73,6 +83,25 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	s.runAsync(func() {
 		s.processAlert(token, ip, ua, method, path, now, isTest)
 	})
+}
+
+var (
+	k8sPath    = regexp.MustCompile(`^/c/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
+	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
+	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)
+)
+
+// decoyJSON mirrors the Worker: clients that parse JSON get the 401 their real
+// server would send, chosen from the request alone.
+func decoyJSON(r *http.Request, path string) string {
+	ua := r.Header.Get("User-Agent")
+	switch {
+	case k8sPath.MatchString(path) || kubeClient.MatchString(ua):
+		return `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
+	case npmClient.MatchString(ua):
+		return `{"error":"Unauthorized"}`
+	}
+	return ""
 }
 
 func (s *Server) processAlert(token, ip, ua, method, path, timestamp string, isTest bool) {

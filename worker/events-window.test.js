@@ -94,27 +94,30 @@ describe("proof correlation", () => {
 
   it("answers kubectl and npm like their servers without revealing registration", async () => {
     const cases = [
-      [`/c/${TOKEN}/api?timeout=32s`, "kubectl/v1.34.2 (linux/amd64)", "kind"],
-      [`/c/${TOKEN}/proof/${PROOF}/apis`, "Go-http-client/2.0", "kind"],
-      [`/c/${TOKEN}/@scope%2fpkg`, "npm/10.9.0 node/v22.0.0 linux x64", "error"],
+      [`/api?timeout=32s`, "kubectl/v1.34.2 (linux/amd64)", "kind"],
+      [`/proof/${PROOF}/apis`, "Go-http-client/2.0", "kind"],
+      [`/@scope%2fpkg`, "npm/10.9.0 node/v22.0.0 linux x64", "error"],
+      [`/@scope%2fpkg`, "pnpm/9.12.0 npm/? node/v22.0.0", "error"],
     ];
-    for (const token of [TOKEN, "unregistered-token-01"]) {
-      for (const [path, ua, key] of cases) {
+    for (const [suffix, ua, key] of cases) {
+      const replies = [];
+      for (const token of [TOKEN, "unregistered-token-01"]) {
         const env = await ownerEnv();
         let pending;
         const resp = await worker.fetch(
-          new Request(`https://snare.sh${path.replace(TOKEN, token)}`, {
+          new Request(`https://snare.sh/c/${token}${suffix}`, {
             headers: { "cf-connecting-ip": "198.51.100.7", "user-agent": ua },
           }),
           env,
           { waitUntil(p) { pending = p; } },
         );
         await pending;
-        expect(resp.status).toBe(401);
-        expect(resp.headers.get("content-type")).toBe("application/json");
-        expect(await resp.json()).toHaveProperty(key);
+        replies.push({ status: resp.status, headers: [...resp.headers], body: await resp.text() });
         if (token === TOKEN) expect((await (await readEvents(env)).json()).events).toHaveLength(1);
       }
+      expect(replies[0].status).toBe(401);
+      expect(JSON.parse(replies[0].body)).toHaveProperty(key);
+      expect(replies[1]).toEqual(replies[0]);
     }
   });
 

@@ -52,6 +52,24 @@ func captureLogs(t *testing.T, fn func()) string {
 
 // ─── Canary callback handler ──────────────────────────────────────────────────
 
+func TestHandleCanary_jsonClientsGet401(t *testing.T) {
+	s := testServer(t)
+	cases := []struct{ path, ua string }{
+		{"/c/test-token-abc123/api", "kubectl/v1.34.2 (linux/amd64)"},
+		{"/c/test-token-abc123/proof/0123456789abcdef0123456789abcdef/apis", "Go-http-client/2.0"},
+		{"/c/test-token-abc123/@scope%2fpkg", "pnpm/9.0.0"},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, c.path, nil)
+		req.Header.Set("User-Agent", c.ua)
+		rr := httptest.NewRecorder()
+		s.handleCanary(rr, req)
+		if rr.Code != http.StatusUnauthorized || rr.Header().Get("Content-Type") != "application/json" {
+			t.Errorf("%s %s: got %d %q, want 401 application/json", c.ua, c.path, rr.Code, rr.Header().Get("Content-Type"))
+		}
+	}
+}
+
 func TestHandleCanary_returnsGIF(t *testing.T) {
 	s := testServer(t)
 
