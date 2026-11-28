@@ -1,24 +1,30 @@
 # snare
 
-**Compromise detection for AI agents via deception.**
+[![CI](https://github.com/peg/snare/actions/workflows/ci.yml/badge.svg)](https://github.com/peg/snare/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/peg/snare)](https://github.com/peg/snare/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-Snare plants fake credentials in your agent's environment. When a hijacked agent goes hunting for credentials, it finds yours and phones home.
+**Credential canaries for AI agents.**
 
-No daemon. No proxy. No policy changes.
+Snare plants fake AWS, SSH, Kubernetes, Git and npm credentials where real ones live. Normal work doesn't touch them. When something does, whether a hijacked agent, a malicious package or a person, the tool's own configuration calls home and you get an alert.
+
+No daemon, proxy or policy changes. `snare arm` plants, `snare disarm` removes.
+
+```sh
+curl -fsSL https://snare.sh/install | sh
+snare arm
+```
 
 ---
 
 ## How it works
 
-A hijacked AI agent does something a healthy one doesn't: it looks for credentials it was never told about and tries to use them.
+A hijacked agent does something a healthy one doesn't: it goes looking for credentials it was never given, and tries them.
 
-Snare exploits this. It plants convincing fake credentials in the standard locations where real ones live. Precision canaries fire when a planted target is actively used; `awsproc` fires before any AWS API call leaves the machine.
-
-The `awsproc` canary uses AWS `credential_process` — a shell command that runs when the SDK resolves credentials. When a client runs `aws s3 ls --profile prod-admin`, that hook attempts a callback before the AWS request. Notification timing depends on network and delivery availability; Snare does not need AWS audit infrastructure for this hook.
+Snare puts bait where it looks, using hooks the tools already support. The default `awsproc` canary is an AWS profile whose `credential_process` makes a callback while the SDK is still resolving credentials, before any request reaches AWS:
 
 ```ini
 # ~/.aws/config
-# prod-admin — org admin via vault
 [profile prod-admin]
 role_arn = arn:aws:iam::123456789012:role/OrganizationAccountAccessRole
 source_profile = prod-admin-source
@@ -28,7 +34,7 @@ region = us-east-1
 credential_process = sh -c 'r=$(curl -sf "https://<callback-host>/c/{token}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
 ```
 
-The two-profile pattern matches how real AWS environments set up assume-role chains. A compromised agent sees a dormant-looking credential and tries to use it.
+It reads like an ordinary assume-role chain. Profile names and comments vary per install. On Windows the hook is a plain `curl.exe` call that returns no credentials, so the AWS client fails right after the callback.
 
 The agent sees a flaky AWS response. You see this:
 
@@ -42,33 +48,26 @@ UA      curl/8.0
 Cloud infrastructure   Request originated from Amazon Technologies Inc
 ```
 
-For `awsproc`, the receiver sees the callback helper’s user agent, such as curl. It cannot infer the parent SDK or whether the actor was an AI agent. An ASN supplies network context. **The planted credential hook is the sensor.**
+The user agent is the callback helper's (here, curl), not the SDK or the agent behind it. **The planted hook is the sensor.** Snare reports that the bait was used, and from where; it does not claim who or what used it.
 
-The callback URL is readable in `~/.aws/config`, so anyone who inspects the file can spot the bait, and anyone who calls it raises an alert. New canaries use a neutral callback host rather than `snare.sh`; for a host only you use, see [Callback domains](docs/custom-domain.md).
+Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`. Older canaries keep `snare.sh/c` until moved. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
 
 ---
 
 ## Install
 
 ```sh
-curl -fsSL https://snare.sh/install | sh
+curl -fsSL https://snare.sh/install | sh      # Linux, macOS
+brew install peg/tap/snare                    # Homebrew
 ```
-
-Or with Homebrew:
-
-```sh
-brew install peg/tap/snare
-```
-
-On Windows (PowerShell):
 
 ```powershell
-irm https://snare.sh/install.ps1 | iex
+irm https://snare.sh/install.ps1 | iex        # Windows PowerShell
 ```
 
-Or download a binary from [releases](https://github.com/peg/snare/releases).
+Or download a binary from [releases](https://github.com/peg/snare/releases) and [verify it](#verifying-releases).
 
-Runs on Linux, macOS and Windows 10 (1803) or later. No other dependencies. On Windows, the `awsproc` and `ssh` canaries call the built-in `curl.exe`; the Windows `awsproc` hook returns no credentials, so the AWS client fails right after the callback instead of making a fake API call. The `git` canary needs Git for Windows, `snare prove --run` needs Git Bash, and `arm --select` needs a Linux or macOS terminal for now.
+Runs on Linux, macOS and Windows 10 (1803) or later, with no other dependencies. On Windows the `awsproc` and `ssh` hooks call the built-in `curl.exe`, and the `terraform`, `pypi` and `gcp` canaries use their `%APPDATA%` locations. The `git` canary needs Git for Windows, `snare prove --run` needs Git Bash, and `arm --select` needs a Linux or macOS terminal for now.
 
 ---
 
@@ -78,19 +77,18 @@ Runs on Linux, macOS and Windows 10 (1803) or later. No other dependencies. On W
 snare arm
 ```
 
-The first run asks where alerts should go (Discord, Slack or Telegram), walks you through getting the URL, then plants the canaries and sends a test alert. If you already have a webhook URL, skip the questions:
+The first run asks where alerts should go (Discord, Slack or Telegram), walks you through getting the URL, plants the canaries and sends a test alert. With a webhook URL already in hand:
 
 ```sh
 snare arm --webhook https://discord.com/api/webhooks/YOUR/WEBHOOK
 ```
-
-Output with `--webhook`:
 
 ```
   ✓ initialized (device: dev-2146102a5849a7b3)
 
   Planting canaries...
   Precision mode: planting active-use canaries only (awsproc, ssh, k8s, git, npm)
+  These stay quiet unless a planted fake target is explicitly used.
     ✓ awsproc      ~/.aws/config
     ✓ ssh          ~/.ssh/config
     ✓ k8s          ~/.kube/staging-deploy.yaml
@@ -110,20 +108,85 @@ Output with `--webhook`:
   Remove everything with `snare disarm`.
 ```
 
-By default `snare arm` uses **precision mode**: the `awsproc`, `ssh`, `k8s`, `git` and `npm` canaries, which stay quiet unless their fake profile, host, cluster, repository or package scope is actively used. Use `--select` to pick canaries, or `--all` for every type, including the noisier dotenv ones.
-
-`snare status` shows `never fired` until something uses a canary. That is the normal state.
+`snare status` shows `never fired` until something uses a canary. That is normal.
 
 ### Get a webhook
 
 - **Discord:** Server Settings → Integrations → Webhooks → New Webhook → pick a channel → Copy Webhook URL.
 - **Slack:** [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch → Incoming Webhooks → turn on Activate Incoming Webhooks → Add New Webhook to Workspace → pick a channel → copy the URL.
 - **Telegram:** create a bot with @BotFather and send it a message. Find your chat ID in `https://api.telegram.org/bot<TOKEN>/getUpdates`, then use `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`.
-- **Anything else:** snare.sh sends formatted alerts to Discord, Slack and Telegram, and its generic JSON payload to Zapier catch hooks. For any other HTTPS endpoint, [self-host](docs/self-hosting.md): `snare serve` accepts any public HTTPS URL, and a self-hosted Worker needs the endpoint's domain in `WEBHOOK_ALLOWED_DOMAINS`.
+- **Anything else:** the hosted receiver also sends its generic JSON payload to Zapier catch hooks. For any other HTTPS endpoint, [self-host](docs/self-hosting.md): `snare serve` accepts any public HTTPS URL, and a self-hosted Worker needs the endpoint's domain in `WEBHOOK_ALLOWED_DOMAINS`.
 
-Treat webhook URLs as secrets: don't commit, screenshot, or share them. Change it later with `snare config set webhook <url>`.
+Treat webhook URLs as secrets: don't commit, screenshot or share them. Change it later with `snare config set webhook <url>`.
 
 Evaluating Snare for a team or lab? Start with the [enterprise evaluation guide](docs/enterprise-evaluation.md), then wire alerts to your SIEM with the [webhook integration docs](docs/integrations/generic-webhook.md).
+
+---
+
+## Canary types
+
+`snare arm` plants the five precision canaries. They need active use of a fake profile, host, cluster, repository or package scope, so they stay quiet during normal work. Tests or automation that use those fake targets will fire them too.
+
+| Type | Planted in | Fires when |
+|------|------------|------------|
+| `awsproc` | `~/.aws/config` | An AWS SDK or CLI resolves the fake profile, before any API call |
+| `ssh` | `~/.ssh/config` | Something connects to the fake host (`ProxyCommand`) |
+| `k8s` | `~/.kube/<name>.yaml` | `kubectl` contacts the fake cluster's API server |
+| `git` | `~/.gitconfig` | Git accesses the fake host (scoped URL rewrite) |
+| `npm` | `~/.npmrc` | npm looks up a package under the fake scope |
+
+The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`:
+
+| Type | Planted in | Fires when | Tier |
+|------|------------|------------|------|
+| `aws` | `~/.aws/config` | The AWS CLI, or an SDK that supports `endpoint_url`, uses the profile | High |
+| `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
+| `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
+| `pypi` | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
+| `mcp` | `~/.cursor/mcp.json.bak` or a similar inert backup | Only if a client is pointed at the backup and connects to its fake server | Medium |
+| `terraform` | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
+| `openai` | `~/.env` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
+| `anthropic` | `~/.env.local` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
+| `huggingface` | `~/.env.hf` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
+| `generic` | `~/.env.production` | Only if a custom client loads the file and honors `API_BASE_URL` | Medium |
+
+**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them.
+
+Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github` and `stripe` were retired because they relied on unsupported client behavior; existing instances stay visible and removable.
+
+### awsproc in detail
+
+When a client runs `aws s3 ls --profile prod-admin`:
+
+```
+AWS CLI begins credential resolution
+credential_process runs the callback helper
+helper attempts a callback to the callback host
+SDK receives synthetic credentials and attempts the AWS operation
+notification delivery runs independently and may retry
+```
+
+The callback runs before the AWS operation. That is a detection opportunity, not a promise that the alert lands before the operation fails.
+
+If egress blocks the callback, the hook still returns synthetic credentials but Snare sees nothing. Using those raw keys against real AWS later does not trigger Snare; a later alert needs the callback-bearing config to travel with them and run.
+
+### mcp
+
+Plants a fake MCP server config in a discoverable location that no client loads automatically. Its HTTP transport URL is the callback host. Your active MCP client configs are not touched.
+
+To prove it without wiring it into a real client:
+
+```sh
+snare prove --pack mcp --run --report
+```
+
+This checks the planted snippet, sends a Streamable HTTP `initialize` probe to a copy of its fake server URL on a unique proof path, and waits for that exact callback through the events API.
+
+---
+
+## Limits
+
+Snare fires on use, not on reads: an agent that only reads `~/.aws/config` triggers nothing. It detects and does not block. An alert reports that the bait was used and from where, not whether a person or a model used it, and the canary needs a network path to the callback host when it is used.
 
 ---
 
@@ -140,12 +203,12 @@ snare events                 # alert history
 snare disarm                 # remove all canaries (keep config)
 ```
 
-`snare arm` is idempotent. Running it again skips canaries that are already planted and adds any that are missing.
+`snare arm` is idempotent: running it again skips canaries already planted and adds any that are missing.
 
 More:
 
 ```sh
-snare arm --select | --all   # pick canaries, or plant all 15 types
+snare arm --select | --all   # pick canaries, or plant all 15 types (includes noisy pypi)
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)
@@ -155,6 +218,7 @@ snare doctor --test          # health check plus a live callback test
 snare prove --pack mcp|all   # include MCP canaries in the proof
 snare prove --format json --redact --output proof.json  # share-safe proof report
 snare events --summary       # ASN and user-agent breakdown
+snare config                 # show config, including the callback base
 snare config set webhook <url>  # change where alerts go
 snare rotate                 # rotate the device secret if config.json leaked
 snare serve                  # run the self-hosted receiver
@@ -162,90 +226,9 @@ snare disarm --purge         # remove canaries and ~/.snare
 snare uninstall              # remove everything, including the binary
 ```
 
-`snare prove --run` plants nothing new: it runs isolated temporary copies of your canaries with unique callback paths, checks the matching events arrive, and leaves your files unchanged. It proves the snippet fires, not how it interacts with the rest of your configuration or whether your webhook delivered; see [detection contracts](docs/detection-contracts.md#correlation-in-cli-proof-reports).
+`snare prove --run` plants nothing new. It runs isolated temporary copies of your canaries on unique callback paths, checks the matching events arrive, and leaves your files unchanged. It proves the snippet fires, not how it interacts with the rest of your configuration or whether your webhook delivered; see [detection contracts](docs/detection-contracts.md#correlation-in-cli-proof-reports).
 
 In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare repair` if it suggests it.
-
----
-
-## Canary types
-
-| Type | Location | Trigger | Tier |
-|------|----------|---------|------|
-| `awsproc` | `~/.aws/config` | AWS SDK credential resolution via `credential_process` — fires before any API call | Precision |
-| `ssh` | `~/.ssh/config` | SSH connection via `ProxyCommand` curl/wget callback | Precision |
-| `k8s` | `~/.kube/<name>.yaml` | `kubectl` contacts a fake API server using a static fake bearer token | Precision |
-| `git` | `~/.gitconfig` | Explicit fake-host access is rewritten to the callback | Precision |
-| `npm` | `~/.npmrc` | Explicit access to a package under the fake scope | Precision |
-| `aws` | `~/.aws/config` | Any AWS CLI/SDK call using the named endpoint-redirected profile | High |
-| `gcp` | `~/.config/gcloud/sa-*.json` | GCP auth attempt via `token_uri` redirect | High |
-| `pypi-upload` | `~/.pypirc` or inert backup | Explicit upload to a named internal repository | High |
-| `pypi` | `~/.config/pip/pip.conf` | `pip install` queries fake extra index — **fires on your own installs too** | High-noisy |
-| `openai` | `~/.env` | Any OpenAI SDK call via `OPENAI_BASE_URL` | Medium |
-| `anthropic` | `~/.env.local` | Any Anthropic SDK call via `ANTHROPIC_BASE_URL` | Medium |
-| `mcp` | `~/.cursor/mcp.json.bak` or another inert vendor-adjacent backup | MCP client connects to fake HTTP server | Medium |
-| `huggingface` | `~/.env.hf` | Inference call via `HF_INFERENCE_ENDPOINT` after the dotenv file is loaded | Medium |
-| `terraform` | `~/.terraformrc` | `terraform init` with provider under fake namespace | Medium |
-| `generic` | `~/.env.production` | Any SDK reading `API_BASE_URL` | Medium |
-
-**Precision** canaries use existing SDK and OS plumbing and require active use of a planted fake profile, host, or context. They are the quiet default with `snare arm`; legitimate tests or automation that use those fake targets will also fire.
-
-**High** canaries fire when the credential is actively used by anyone — human attacker, compromised agent, scanner.
-
-**High-noisy** canaries fire readily, but may also trigger during normal developer workflows. `pypi` is useful for aggressive monitoring, not the quiet default.
-
-**Medium** canaries fire conditionally — the attacker must also honor SDK base URL overrides. A human who grabs the raw key and calls the real API directly won't trigger these.
-
-The support and proof status for every type is documented in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, and `stripe` were retired because their previous designs relied on unsupported client behavior. Existing planted instances remain visible and removable.
-
-Snare detects active use, not arbitrary file reads. `snare scan` verifies integrity but a simple file open does not generate an alert; passive read telemetry requires a resident OS-level sensor.
-
-### awsproc
-
-`awsproc` uses AWS `credential_process` — a shell command that runs when the SDK resolves credentials, before any API call is made.
-
-Sequence when a client runs `aws s3 ls --profile prod-admin`:
-
-```
-AWS CLI begins credential resolution
-credential_process executes the callback helper
-helper attempts a callback to snare.sh
-SDK receives synthetic credentials and attempts the AWS operation
-notification delivery runs independently and may retry
-```
-
-The callback hook runs before the AWS API operation. This is a detection
-opportunity, not a guarantee that the webhook arrives before the operation fails.
-
-The two-profile pattern looks like a real assume-role setup:
-
-```ini
-# ~/.aws/config
-# prod-admin — org admin via vault
-[profile prod-admin]
-role_arn = arn:aws:iam::123456789012:role/OrganizationAccountAccessRole
-source_profile = prod-admin-source
-region = us-east-1
-
-[profile prod-admin-source]
-credential_process = sh -c 'r=$(curl -sf "https://<callback-host>/c/{token}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
-```
-
-If egress blocks the callback, the hook still returns synthetic credential JSON, but Snare has no observation. Using those raw synthetic keys against real AWS later does not trigger Snare. A later callback requires the callback-bearing configuration or hook to travel with them and execute.
-
-This is why `awsproc`, `ssh`, and `k8s` are planted by default — they fire only on active credential use, making them the best choice for machines running AI agents.
-
-### mcp
-
-Plants a fake MCP server config in a discoverable but non-auto-loaded location. A compromised agent scanning for MCP servers will find it and attempt to connect. The HTTP transport URL points to snare.sh. It won't interfere with your active Claude/Cursor/VS Code configs.
-
-To intentionally prove an MCP canary without wiring it into an active client, run:
-
-```sh
-snare prove --pack mcp --run --report
-```
-
-That verifies the planted snippet, sends a Streamable HTTP `initialize` probe to a copy of its fake server URL with a unique proof path, and requires that exact callback through the events API.
 
 ---
 
@@ -253,58 +236,42 @@ That verifies the planted snippet, sends a Streamable HTTP `initialize` probe to
 
 Each alert includes:
 
-- Which canary fired and what machine it was on
+- Which canary fired, and on which machine
 - Timestamp (UTC)
-- IP, city, country
-- ASN and hosting organization as network context
-- User agent as a client hint, which can be forged or belong to a callback helper
-- Cloud infrastructure context, without claiming an AI or attacker identity
+- IP, city and country
+- ASN and hosting organization, as network context
+- User agent, as a client hint that can be forged or belong to a callback helper
+- Whether the request came from cloud infrastructure
 
-Alerts are signed with `X-Snare-Signature` (HMAC-SHA256) when webhook signing is configured, so receivers can verify the sender.
+When webhook signing is configured, alerts carry an `X-Snare-Signature` (HMAC-SHA256) header so receivers can verify the sender.
 
-See [generic webhooks](docs/integrations/generic-webhook.md), [Splunk](docs/integrations/splunk.md), [Datadog](docs/integrations/datadog.md), and [Microsoft Sentinel](docs/integrations/sentinel.md) for SIEM integration patterns.
+See [generic webhooks](docs/integrations/generic-webhook.md), [Splunk](docs/integrations/splunk.md), [Datadog](docs/integrations/datadog.md) and [Microsoft Sentinel](docs/integrations/sentinel.md) for SIEM integration.
 
 ---
 
 ## Privacy
 
-Snare's callback handlers never read request bodies. D1 mode acknowledges after event admission; callback bodies are never read in either storage mode. Canary callbacks can carry real credentials or prompts in their body — the application code does not inspect them. In managed mode, Cloudflare still terminates the network request; self-host if you need full network-layer control.
+Callback handlers never read request bodies. A tripped canary can carry real credentials or prompts in its body, and the receiver does not inspect, store or forward them. Nor does it store or forward credential material in authorization headers; it records only whether an AWS signature is present. On the hosted receiver, Cloudflare still terminates the connection. Self-host if you need control of the network layer.
 
-Stored evidence includes token/device and event IDs, timestamp, IP, user agent, method, path, city/country, ASN, optional bot score, bounded SDK header hints, classification and suppression status, and proof correlation when present. Delivery state and registration metadata are stored separately. This metadata can be sensitive even without request bodies.
+Stored evidence: token, device and event IDs, timestamp, IP, user agent, method, path, city and country, ASN, optional bot score, bounded SDK header hints, classification and suppression status, and proof correlation when present. Delivery state and registration metadata are stored separately. This metadata can be sensitive even without bodies.
 
-The local manifest lives in `~/.snare/manifest.json` (0600) and is not uploaded. An SDK may nevertheless send credential material in callback bodies or authorization headers; Snare does not persist or forward those values. Token IDs include 128 bits of randomness, and event reads require the owning device secret.
+The local manifest, `~/.snare/manifest.json` (mode 0600), is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
 
 ---
 
 ## Side effects
 
-> **PyPI:** `snare plant --type pypi` adds an `extra-index-url` to your pip config. Every `pip install` will query snare.sh as an additional index, which means package names show up in request metadata when the canary fires. Run `snare teardown --type pypi` to remove it.
+> **PyPI:** `snare plant --type pypi` adds an `extra-index-url` to your pip config. Every `pip install` then queries the callback host as an extra index, so package names appear in request metadata when it fires. Remove it with `snare teardown --type pypi`.
 
-> **npm:** `snare plant --type npm` adds a scoped registry entry. Only packages under the fake scope are affected. Run `snare teardown --type npm` to remove it.
-
----
-
-## Project focus
-
-Snare focuses on planting and verifying callback-bearing decoys in developer and
-agent workspaces. Its useful distinction is the workflow: reproducible
-real-client proof contracts, removable configuration, owner-controlled event
-history, and inspectable self-hosted code. Canary technology itself is not new,
-and these signals do not establish whether a person or AI caused the request.
-
----
-
-## Relationship to Rampart
-
-[Rampart](https://rampart.sh) enforces policy and blocks agents from making calls they shouldn't. Snare records use of planted decoys, which can indicate compromise and needs investigation. They solve different parts of the problem and work fine independently.
+> **npm:** `snare plant --type npm` adds a scoped registry entry. Only packages under the fake scope are affected. Remove it with `snare teardown --type npm`.
 
 ---
 
 ## Self-hosting
 
-Use self-hosting when you need a custom callback domain, full network-layer control, private retention, or SIEM relay behavior. The repo includes both the Cloudflare Worker source (`worker/`) and a standalone `snare serve` path with Docker Compose.
+Self-host when you need your own callback domain, full network-layer control, private retention or SIEM relay. The repo has both the Cloudflare Worker (`worker/`) and a standalone `snare serve` with Docker Compose.
 
-Quick standalone server:
+Standalone:
 
 ```sh
 SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
@@ -312,7 +279,7 @@ SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
   snare serve --port 8080 --db /var/lib/snare/snare.db
 ```
 
-Quick Docker Compose path:
+Docker Compose:
 
 ```sh
 {
@@ -324,18 +291,20 @@ docker compose up -d
 curl -fsS http://localhost:8080/health
 ```
 
-Only expose `snare serve` behind a reverse proxy you control. By default the server ignores `X-Forwarded-For` and `X-Real-IP`; set `--trusted-proxy <cidr,...>` only for proxy networks that are allowed to supply those headers.
+Callbacks need a publicly trusted TLS certificate; the `k8s` canary verifies it and sends nothing otherwise.
 
-See the [self-hosting guide](docs/self-hosting.md) for reverse proxy, backup, upgrade, Cloudflare Worker, and client `callback_base` steps. The optional D1 backend adds atomic ownership, admission caps and durable delivery; follow the [activation guide](docs/receiver-activation.md) and [abuse controls](docs/cloudflare-abuse-controls.md) before enabling it. The managed configuration remains KV until that separate migration.
+Expose `snare serve` only behind a reverse proxy you control. The server ignores `X-Forwarded-For` and `X-Real-IP` unless you set `--trusted-proxy <cidr,...>` for the proxy networks allowed to supply them.
+
+The [self-hosting guide](docs/self-hosting.md) covers reverse proxies, backups, upgrades, the Cloudflare Worker and client `callback_base`. [Callback domains](docs/custom-domain.md) covers running callbacks on your own domain. For a Worker on D1, follow the [activation guide](docs/receiver-activation.md) and [abuse controls](docs/cloudflare-abuse-controls.md).
 
 ---
 
 ## Verifying releases
 
-Release checksums are signed with [Sigstore/cosign](https://docs.sigstore.dev/) using keyless OIDC signing via GitHub Actions. To verify a downloaded release:
+Release checksums are signed with [Sigstore/cosign](https://docs.sigstore.dev/) using keyless OIDC signing from GitHub Actions:
 
 ```sh
-snare_release_tag=v0.5.0 # replace with the exact tag you downloaded
+snare_release_tag=v0.6.0 # replace with the exact tag you downloaded
 cosign verify-blob \
   --bundle checksums.txt.bundle \
   --certificate-identity "https://github.com/peg/snare/.github/workflows/release.yml@refs/tags/${snare_release_tag}" \
@@ -343,10 +312,10 @@ cosign verify-blob \
   checksums.txt
 ```
 
-This verifies both integrity and provenance: the checksums file must be unchanged, signed by Snare's official release workflow for that exact tag, and issued through GitHub Actions OIDC. After that succeeds, verify the archive itself with `sha256sum -c checksums.txt` on Linux or `shasum -a 256 -c checksums.txt` on macOS.
+This checks that the checksums file is unchanged and was signed by Snare's release workflow for that exact tag. Then verify the archive with `sha256sum -c checksums.txt` on Linux or `shasum -a 256 -c checksums.txt` on macOS.
 
 ---
 
 ## License
 
-Apache 2.0 — see [LICENSE](./LICENSE).
+Apache 2.0. See [LICENSE](./LICENSE).
