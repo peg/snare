@@ -11,8 +11,6 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ### Added
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.
-- Windows release builds and a PowerShell installer (`irm https://snare.sh/install.ps1 | iex`).
-- Windows `awsproc` and `ssh` canaries use `curl.exe` instead of `sh`; Terraform, pip and gcloud canaries use their `%APPDATA%` locations.
 
 ### Security
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.
@@ -22,10 +20,18 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Callback replies to kubectl and npm are a plain 401 JSON instead of an image, on the hosted Worker and `snare serve`.
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.
-- Refuse to plant canaries when the callback URL contains characters that are unsafe in shell or `cmd.exe` hooks.
+
+## [0.6.0] - 2026-11-28
+
+### Added
+- Windows release builds and a PowerShell installer (`irm https://snare.sh/install.ps1 | iex`).
+- Windows `awsproc` and `ssh` canaries use `curl.exe` instead of `sh`; Terraform, pip and gcloud canaries use their `%APPDATA%` locations.
 
 ### Changed
 - `snare arm` ends with two next steps (`prove --run`, `doctor`) instead of six; the README leads with guided setup and explains how to get a webhook.
+
+### Security
+- Refuse to plant canaries when the callback URL contains characters that are unsafe in shell or `cmd.exe` hooks.
 
 ## [0.5.1] - 2026-11-28
 
