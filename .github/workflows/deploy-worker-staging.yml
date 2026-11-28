@@ -15,7 +15,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: snare-worker-staging
+  # Runs the job would skip get their own group, so they cannot cancel a real deploy.
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'snare-worker-staging' || format('snare-worker-staging-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
