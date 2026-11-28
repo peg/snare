@@ -92,6 +92,32 @@ describe("events window", () => {
 describe("proof correlation", () => {
   const PROOF = "0123456789abcdef0123456789abcdef";
 
+  it("answers kubectl and npm like their servers without revealing registration", async () => {
+    const cases = [
+      [`/c/${TOKEN}/api?timeout=32s`, "kubectl/v1.34.2 (linux/amd64)", "kind"],
+      [`/c/${TOKEN}/proof/${PROOF}/apis`, "Go-http-client/2.0", "kind"],
+      [`/c/${TOKEN}/@scope%2fpkg`, "npm/10.9.0 node/v22.0.0 linux x64", "error"],
+    ];
+    for (const token of [TOKEN, "unregistered-token-01"]) {
+      for (const [path, ua, key] of cases) {
+        const env = await ownerEnv();
+        let pending;
+        const resp = await worker.fetch(
+          new Request(`https://snare.sh${path.replace(TOKEN, token)}`, {
+            headers: { "cf-connecting-ip": "198.51.100.7", "user-agent": ua },
+          }),
+          env,
+          { waitUntil(p) { pending = p; } },
+        );
+        await pending;
+        expect(resp.status).toBe(401);
+        expect(resp.headers.get("content-type")).toBe("application/json");
+        expect(await resp.json()).toHaveProperty(key);
+        if (token === TOKEN) expect((await (await readEvents(env)).json()).events).toHaveLength(1);
+      }
+    }
+  });
+
   it("stores proof_id and event id from a /proof/{nonce} callback", async () => {
     const env = await ownerEnv();
     let pending;

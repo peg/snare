@@ -244,10 +244,10 @@ func TestNewNPMToken(t *testing.T) {
 		if !strings.HasPrefix(tok, "npm_") {
 			t.Errorf("expected prefix 'npm_', got %q", tok)
 		}
-		if len(tok) != 40 { // npm_ (4) + 36 hex chars
+		if len(tok) != 40 { // npm_ (4) + 36 chars
 			t.Errorf("expected 40 chars, got %d: %q", len(tok), tok)
 		}
-		if !regexp.MustCompile(`^npm_[0-9a-f]{36}$`).MatchString(tok) {
+		if !regexp.MustCompile(`^npm_[A-Za-z0-9]{36}$`).MatchString(tok) {
 			t.Errorf("invalid format: %q", tok)
 		}
 	})
@@ -337,6 +337,7 @@ func TestNoGiveawayStringsInAnyToken(t *testing.T) {
 		"Anthropic": NewAnthropicKey,
 		"K8s":       NewK8sToken,
 		"NPM":       NewNPMToken,
+		"PyPI":      NewPyPIToken,
 	}
 	for name, gen := range generators {
 		for i := 0; i < 50; i++ {

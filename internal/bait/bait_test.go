@@ -3,6 +3,7 @@ package bait_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -482,9 +483,9 @@ func TestRemoveModifiedContent(t *testing.T) {
 	}
 }
 
-// TestBackupCreatedOnAppend verifies that a .snare.bak file is created when appending.
+// TestBackupCreatedOnAppend verifies that a backup is created when appending.
 func TestBackupCreatedOnAppend(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateHome(t)
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -498,8 +499,8 @@ func TestBackupCreatedOnAppend(t *testing.T) {
 		t.Fatalf("Plant: %v", err)
 	}
 
-	// .snare.bak must exist with original content
-	bakPath := bait.BackupPath(path)
+	// backup must exist with original content
+	bakPath := backupPath(t, path)
 	bakData, err := os.ReadFile(bakPath)
 	if err != nil {
 		t.Fatalf("backup file not created: %v", err)
@@ -509,9 +510,9 @@ func TestBackupCreatedOnAppend(t *testing.T) {
 	}
 }
 
-// TestBackupNotCreatedForNewFile verifies no .snare.bak for new files.
+// TestBackupNotCreatedForNewFile verifies no backup for new files.
 func TestBackupNotCreatedForNewFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateHome(t)
 	path := filepath.Join(dir, "sa.json")
 
 	params := testParams(t, bait.TypeGCP)
@@ -520,15 +521,15 @@ func TestBackupNotCreatedForNewFile(t *testing.T) {
 		t.Fatalf("Plant: %v", err)
 	}
 
-	bakPath := bait.BackupPath(path)
+	bakPath := backupPath(t, path)
 	if _, err := os.Stat(bakPath); !os.IsNotExist(err) {
 		t.Error("backup file should not exist for new files")
 	}
 }
 
-// TestBackupRemovedOnDisarm verifies .snare.bak is cleaned up after successful removal.
+// TestBackupRemovedOnDisarm verifies backup is cleaned up after successful removal.
 func TestBackupRemovedOnDisarm(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateHome(t)
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -543,7 +544,7 @@ func TestBackupRemovedOnDisarm(t *testing.T) {
 	}
 
 	// Backup must exist after plant
-	bakPath := bait.BackupPath(path)
+	bakPath := backupPath(t, path)
 	if _, err := os.Stat(bakPath); err != nil {
 		t.Fatalf("backup not found after plant: %v", err)
 	}
@@ -566,9 +567,9 @@ func TestBackupRemovedOnDisarm(t *testing.T) {
 	}
 }
 
-// TestBackupNotCreatedOnDryRun verifies dry-run does not create .snare.bak.
+// TestBackupNotCreatedOnDryRun verifies dry-run does not create a backup.
 func TestBackupNotCreatedOnDryRun(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateHome(t)
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
 
@@ -582,7 +583,7 @@ func TestBackupNotCreatedOnDryRun(t *testing.T) {
 		t.Fatalf("Plant dry-run: %v", err)
 	}
 
-	bakPath := bait.BackupPath(path)
+	bakPath := backupPath(t, path)
 	if _, err := os.Stat(bakPath); !os.IsNotExist(err) {
 		t.Error("backup file should not be created during dry-run")
 	}
@@ -1022,7 +1023,66 @@ func TestRemoveAppendedThroughSymlink(t *testing.T) {
 	if ti, _ := os.Stat(target); ti.Mode().Perm() != 0644 {
 		t.Fatalf("target mode = %v, want 0644", ti.Mode().Perm())
 	}
-	if _, err := os.Stat(bait.BackupPath(link)); !os.IsNotExist(err) {
+	if _, err := os.Stat(backupPath(t, link)); !os.IsNotExist(err) {
 		t.Fatalf("backup should be removed after disarm, stat err = %v", err)
+	}
+}
+
+func isolateHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+func backupPath(t *testing.T, path string) string {
+	t.Helper()
+	bak, err := bait.BackupPath(path)
+	if err != nil {
+		t.Fatalf("BackupPath: %v", err)
+	}
+	return bak
+}
+
+func TestBackupKeptOutsideTargetDir(t *testing.T) {
+	home := isolateHome(t)
+	dir := filepath.Join(home, ".aws")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config")
+	if err := os.WriteFile(path, []byte("[default]\nregion = us-east-1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := path + ".snare.bak"
+	if err := os.WriteFile(legacy, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	placed, err := bait.Plant(bait.TypeAWS, testParams(t, bait.TypeAWS), path, false)
+	if err != nil {
+		t.Fatalf("Plant: %v", err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.Contains(strings.ToLower(e.Name()), "snare") && e.Name() != "config.snare.bak" {
+			t.Fatalf("%s names snare beside the credential file", e.Name())
+		}
+	}
+	bak := backupPath(t, path)
+	if !strings.HasPrefix(bak, filepath.Join(home, ".snare")+string(os.PathSeparator)) {
+		t.Fatalf("backup %s is outside the state dir", bak)
+	}
+	if info, err := os.Stat(bak); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
+		t.Fatalf("backup stat = %v, %v; want 0600 file", info, err)
+	}
+	c := manifest.Canary{ID: placed.TokenID, Path: placed.Path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	for _, p := range []string{bak, legacy} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed after disarm, stat err = %v", p, err)
+		}
 	}
 }
