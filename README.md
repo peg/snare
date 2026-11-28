@@ -172,7 +172,7 @@ If egress blocks the callback, the hook still returns synthetic credentials but 
 
 ### mcp
 
-Plants a fake MCP server config in a discoverable location that no client loads automatically. Its HTTP transport URL is the callback host. Your active Claude, Cursor and VS Code configs are not touched.
+Plants a fake MCP server config in a discoverable location that no client loads automatically. Its HTTP transport URL is the callback host. Your active MCP client configs are not touched.
 
 To prove it without wiring it into a real client:
 
@@ -184,12 +184,9 @@ This checks the planted snippet, sends a Streamable HTTP `initialize` probe to a
 
 ---
 
-## What Snare does not do
+## Limits
 
-- **See file reads.** An agent that only reads `~/.aws/config` and never uses the profile fires nothing. Read detection needs a resident OS-level sensor; Snare is not one. `snare scan` checks that planted files are intact, offline.
-- **Block anything.** Snare is detection. For prevention, pair it with sandboxing or a policy tool such as [Rampart](https://rampart.sh), which can run alongside it.
-- **Name the actor.** An alert says the bait was used and gives the IP, network and user agent. It cannot tell a model from a person, and the cloud flag is network context, not a verdict.
-- **Fire offline.** The canary needs a network path to the callback host at the moment of use.
+Snare fires on use, not on reads: an agent that only reads `~/.aws/config` triggers nothing. It detects and does not block. An alert reports that the bait was used and from where, not whether a person or a model used it, and the canary needs a network path to the callback host when it is used.
 
 ---
 
