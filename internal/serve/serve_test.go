@@ -1305,3 +1305,29 @@ func TestDeviceTokensRequiresOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestTamperRotationKeepsOlderTokenAfterLabelChange(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	const real = "https://hooks.slack.com/services/REAL"
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-label-real", DeviceID: "dev-tamper-002", WebhookURL: real,
+		CanaryType: "aws", Label: "prod", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if err := s.db.upsertToken(tokenReg{TokenID: fmt.Sprintf("tamper-label-%04d", i), DeviceID: "dev-tamper-002",
+			WebhookURL: fmt.Sprintf("https://discord.com/api/webhooks/%d/decoy", i), CanaryType: "aws",
+			RegisteredAt: fmt.Sprintf("2026-01-02T00:00:%02dZ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := `{"token_id":"tamper-label-real","device_id":"dev-tamper-002","webhook_url":"` + real + `","canary_type":"aws","label":"renamed"}`
+	if code := call(s.handleRegister, body); code != http.StatusOK {
+		t.Fatalf("register: %d", code)
+	}
+	if code := call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000004"}`); code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 10 || rt.urls[0] != real {
+		t.Fatalf("real webhook pushed past the cap: %v", rt.urls)
+	}
+}

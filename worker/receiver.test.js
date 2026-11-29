@@ -19,6 +19,7 @@ afterEach(() => {
   databases.splice(0).forEach(db => db.close());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function fixture(overrides = {}) {
@@ -244,6 +245,34 @@ describe("integrated receiver admission and evidence", () => {
     expect(fetch.mock.calls.map(call => call[0]).sort()).toEqual([other, WEBHOOK].sort());
     expect(fetch.mock.calls[0][1].body).toContain("device secret rotated");
     expect(fetch.mock.calls[0][1].body).not.toContain("n".repeat(64));
+  });
+
+  it("keeps an older token inside the rotation cap after a label change", async () => {
+    const { env } = fixture();
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    for (let i = 0; i < 10; i++) {
+      vi.setSystemTime(NOW + (i + 1) * 1000);
+      expect((await register(env, owner, { token_id: `receiver-decoy-${String(i).padStart(4, "0")}`,
+        webhook_url: `https://discord.com/api/webhooks/${i}/decoy` })).status).toBe(200);
+    }
+    vi.setSystemTime(NOW + 20000);
+    expect((await register(env, owner, { label: "relabelled" })).status).toBe(200);
+    expect((await invoke(env, api("rotate", { device_id: owner, new_secret: "n".repeat(64) }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(fetch.mock.calls.map(call => call[0])).toContain(WEBHOOK);
+  });
+
+  it("commits a rotation when the tamper lookup fails", async () => {
+    const { env } = fixture();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    vi.spyOn(D1Store.prototype, "activeTokens").mockRejectedValue(new Error("fixture d1 down"));
+    expect((await invoke(env, api("rotate", { device_id: owner, new_secret: "n".repeat(64) }))).status).toBe(200);
+    expect(errors).toHaveBeenCalledWith("TAMPER_ALERT_FAILED reason=lookup");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("keeps management working when a tamper alert cannot be delivered", async () => {

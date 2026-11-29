@@ -567,8 +567,9 @@ async function handleRotateSecret(request, env, ctx) {
   }
   // Legacy KV has no per-device token index, so only D1 deployments notify.
   if (env.SNARE_DB) {
-    const tokens = await storeFor(env).activeTokens(device_id);
-    await sendTamperAlert(request, env, ctx, tokens.map(row => [row.token, row]), "secret_rotated");
+    let tokens = null;
+    try { tokens = await storeFor(env).activeTokens(device_id); } catch { console.error("TAMPER_ALERT_FAILED reason=lookup"); }
+    if (tokens) await sendTamperAlert(request, env, ctx, tokens.map(row => [row.token, row]), "secret_rotated");
   }
   return json({ status: "rotated", device_id });
 }

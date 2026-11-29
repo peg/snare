@@ -208,7 +208,6 @@ func (d *DB) upsertToken(t tokenReg) error {
 			canary_type   = excluded.canary_type,
 			label         = excluded.label,
 			registered_at = CASE WHEN tokens.webhook_url IS excluded.webhook_url
-				AND tokens.canary_type IS excluded.canary_type AND tokens.label IS excluded.label
 				THEN tokens.registered_at ELSE excluded.registered_at END
 		WHERE tokens.device_id = excluded.device_id
 	`, t.TokenID, t.DeviceID, t.WebhookURL, t.CanaryType, t.Label, t.RegisteredAt)

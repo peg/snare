@@ -13,7 +13,8 @@ cannot provide atomic first ownership claims or exact persistent quotas.
 
 Tamper notices (a token revoked or redirected, or the device secret rotated) go
 to the previous webhooks as a single best-effort attempt, not through the
-outbox, coalesced to one per destination per minute.
+outbox, coalesced to one per destination per minute. KV-mode Workers send no
+rotation notice, because KV has no per-device token index.
 
 ## Two delivery modes
 

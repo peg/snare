@@ -111,7 +111,6 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		filepath.Join(home, ".pip"),
 		filepath.Join(home, ".env.bak"),
 		filepath.Join(home, ".env.local.bak"),
-		filepath.Join(home, ".env.production.bak"),
 		filepath.Join(home, ".env.hf.bak"),
 		// Paths used by earlier releases.
 		filepath.Join(home, ".env"),

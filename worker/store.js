@@ -129,8 +129,7 @@ export class D1Store {
           OR (${count("'tokens'")} < ? AND (SELECT COUNT(*) FROM tokens WHERE device_id = ?) < ?))
         ON CONFLICT(token) DO UPDATE SET webhook_url = excluded.webhook_url,
           canary_type = excluded.canary_type, label = excluded.label,
-          registered_at = CASE WHEN tokens.revoked = 0 AND tokens.webhook_url = excluded.webhook_url
-            AND tokens.canary_type = excluded.canary_type AND tokens.label = excluded.label
+          registered_at = CASE WHEN tokens.webhook_url = excluded.webhook_url
             THEN tokens.registered_at ELSE excluded.registered_at END,
           revision = CASE WHEN tokens.revoked = 0 AND tokens.webhook_url = excluded.webhook_url
             AND tokens.canary_type = excluded.canary_type AND tokens.label = excluded.label

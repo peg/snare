@@ -116,10 +116,11 @@ func TestLegacyDotenvWarnings(t *testing.T) {
 		{Type: "huggingface", Path: filepath.Join(home, ".env.hf")},
 		{Type: "anthropic", Path: filepath.Join(home, ".env.local.bak")},
 		{Type: "aws", Path: filepath.Join(home, ".env")},
+		{Type: "generic", Path: filepath.Join(home, ".env.production")},
 	}
 	got := legacyDotenvWarnings(active)
-	if len(got) != 2 || !strings.Contains(got[0], "snare disarm --type openai && snare plant --type openai") ||
-		!strings.Contains(got[1], "huggingface") {
+	if len(got) != 3 || !strings.Contains(got[0], "snare disarm --type openai && snare plant --type openai") ||
+		!strings.Contains(got[1], "huggingface") || !strings.HasSuffix(got[2], "remove it: snare disarm --type generic") {
 		t.Fatalf("legacyDotenvWarnings = %v", got)
 	}
 }
