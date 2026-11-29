@@ -62,7 +62,7 @@ func testParams(t *testing.T, bt bait.Type) bait.Params {
 func TestPlantNewFile(t *testing.T) {
 	dir := t.TempDir()
 
-	for _, bt := range []bait.Type{bait.TypeGCP} {
+	for _, bt := range []bait.Type{bait.TypeGCP, bait.TypeOpenAI} {
 		t.Run(string(bt), func(t *testing.T) {
 			path := filepath.Join(dir, string(bt)+"-creds.json")
 			params := testParams(t, bt)
@@ -906,7 +906,7 @@ func TestRetiredTypesHaveNoPlantTemplate(t *testing.T) {
 
 // TestPlantRemoveRoundTrip is a full integration test for each canary type.
 func TestPlantRemoveRoundTrip(t *testing.T) {
-	types := []bait.Type{bait.TypeAWS, bait.TypeGCP}
+	types := []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeOpenAI}
 
 	for _, bt := range types {
 		t.Run(string(bt), func(t *testing.T) {

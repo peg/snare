@@ -207,12 +207,12 @@ By default, snare arm plants only the highest-signal canaries (awsproc, ssh, k8s
 These fire only on active credential use — near-zero false-positive risk.
 Running AI agents on this machine? Precision mode stays quiet during normal work
 unless a planted fake profile, host, cluster, repository, or package scope is actively used.
-Use --all to arm every canary type, or --select to pick interactively.
+Use --all to arm every non-deprecated canary type, or --select to pick interactively.
 
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
   --label <name>     name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --all              plant all canary types including dotenv-based ones
+  --all              plant all canary types except deprecated ones
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
   --help             show this help

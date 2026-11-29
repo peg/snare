@@ -56,7 +56,7 @@ func defaultAllCanaryTypes() []bait.Type {
 
 func warnIfDeprecated(bt bait.Type) {
 	if deprecatedCanaryTypes[bt] {
-		fmt.Fprintf(os.Stderr, "warning: canary type %q is deprecated and will be removed in a future release\n", bt)
+		fmt.Fprintf(os.Stderr, "warning: canary type %q is deprecated and will be removed in a future release (still planted)\n", bt)
 	}
 }
 
