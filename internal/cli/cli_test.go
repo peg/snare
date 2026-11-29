@@ -759,11 +759,21 @@ func TestSubcommandHelpHasNoSideEffects(t *testing.T) {
 	for _, cmd := range []string{"disarm", "teardown", "uninstall", "rotate", "init", "plant", "status", "scan", "events", "test", "config"} {
 		for _, flag := range []string{"--help", "-h"} {
 			home := t.TempDir()
+			writeTestConfig(t, home, "https://edge.example.com/c", "dev-help", "secret", "https://example.com/hook")
+			cfgPath := filepath.Join(home, ".snare", "config.json")
+			before, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
 			stdout, _, exitCode := runSnare(t, home, cmd, flag)
-			if exitCode != 0 || !strings.Contains(stdout, "snare arm") {
+			if exitCode != 0 || !strings.Contains(stdout, "Quick start:") {
 				t.Errorf("%s %s: want usage and exit 0, got %d:\n%s", cmd, flag, exitCode, stdout)
 			}
-			if entries, _ := os.ReadDir(home); len(entries) != 0 {
+			after, err := os.ReadFile(cfgPath)
+			if err != nil || string(after) != string(before) {
+				t.Errorf("%s %s changed or removed config: %v", cmd, flag, err)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) != 1 {
 				t.Errorf("%s %s wrote to HOME: %v", cmd, flag, entries)
 			}
 		}
