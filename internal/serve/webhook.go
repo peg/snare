@@ -173,9 +173,9 @@ func newWebhookClient(lookup lookupIPFunc) *http.Client {
 
 // deliverWebhook sends an alert to the configured webhook URL.
 // It selects the appropriate format based on the URL.
-func deliverWebhook(client *http.Client, webhookURL string, e event, reg *tokenReg) {
+func deliverWebhook(client *http.Client, webhookURL string, e event, reg *tokenReg) error {
 	if webhookURL == "" || webhookURL == "use-global" {
-		return
+		return nil
 	}
 
 	isDiscord := strings.Contains(webhookURL, "discord.com/api/webhooks")
@@ -210,13 +210,13 @@ func deliverWebhook(client *http.Client, webhookURL string, e event, reg *tokenR
 	}
 	if err != nil {
 		log.Printf("webhook marshal error: %v", err)
-		return
+		return err
 	}
 
 	req, err := http.NewRequest("POST", webhookURL, bytes.NewReader(body))
 	if err != nil {
 		log.Printf("webhook request error: %v", err)
-		return
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "snare-server/1.0")
@@ -224,12 +224,14 @@ func deliverWebhook(client *http.Client, webhookURL string, e event, reg *tokenR
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("webhook delivery error token=*** url=***: %v", err)
-		return
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		log.Printf("webhook returned %d for token=*** url=***", resp.StatusCode)
+		return fmt.Errorf("webhook returned %d", resp.StatusCode)
 	}
+	return nil
 }
 
 func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool) map[string]interface{} {
@@ -267,6 +269,9 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]interface{}{"name": "New destination", "value": e.NewDestinationHost, "inline": false})
+	}
+	if e.Notice != "" {
+		fields = append(fields, map[string]interface{}{"name": "Note", "value": coalescedNote, "inline": false})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]interface{}{
@@ -317,6 +322,9 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]string{"title": "New destination", "value": e.NewDestinationHost, "short": "false"})
+	}
+	if e.Notice != "" {
+		fields = append(fields, map[string]string{"title": "Note", "value": coalescedNote, "short": "false"})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]string{
@@ -375,13 +383,19 @@ func buildGenericPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	if e.NewDestinationHost != "" {
 		payload["new_destination_host"] = e.NewDestinationHost
 	}
+	if e.Notice != "" {
+		payload["note"] = coalescedNote
+	}
 	return payload
 }
 
 var notices = map[string]string{
 	"revoked":             "canary revoked",
 	"destination_changed": "canary alert destination changed",
+	"secret_rotated":      "canary device secret rotated",
 }
+
+const coalescedNote = "Further changes from this device within 60s are not alerted separately."
 
 func noticeText(e event) string {
 	if t, ok := notices[e.Notice]; ok {

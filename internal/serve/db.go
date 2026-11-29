@@ -249,6 +249,26 @@ func (d *DB) getToken(tokenID string) (*tokenReg, error) {
 	return &t, nil
 }
 
+// deviceTokens returns a device's active registrations, oldest first.
+func (d *DB) deviceTokens(deviceID string) ([]*tokenReg, error) {
+	rows, err := d.db.Query(`
+		SELECT token_id, device_id, COALESCE(webhook_url,''), COALESCE(canary_type,''), COALESCE(label,''), registered_at
+		FROM tokens WHERE device_id = ? ORDER BY registered_at, token_id LIMIT 100`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*tokenReg
+	for rows.Next() {
+		var t tokenReg
+		if err := rows.Scan(&t.TokenID, &t.DeviceID, &t.WebhookURL, &t.CanaryType, &t.Label, &t.RegisteredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &t)
+	}
+	return out, rows.Err()
+}
+
 // deleteToken removes a token registration.
 func (d *DB) deleteToken(tokenID string) error {
 	_, err := d.db.Exec(`DELETE FROM tokens WHERE token_id = ?`, tokenID)

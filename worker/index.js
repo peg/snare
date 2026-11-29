@@ -1,7 +1,7 @@
 import { PolicyError, readManagementJSON, validateManagementBody, authorizeEnrollment,
   authorizeGlobalWebhook, sanitizeCallbackMetadata, enforceRateLimit, enforceSourceRateLimit, enforceDeviceRateLimit } from "./policy.js";
 import { storeFor, storeLimits } from "./store.js";
-import { createDeliveryMessage } from "./delivery.js";
+import { createDeliveryMessage, destinationIdentity } from "./delivery.js";
 import { dispatchOutbox, consumeQueue } from "./outbox.js";
 
 /**
@@ -69,7 +69,9 @@ const CANARY_TYPES = {
 
 const DEFAULT_TYPE = { emoji: "🪤", color: 0xB2121A, name: "Canary" };
 
-const NOTICES = { revoked: "canary revoked", destination_changed: "canary alert destination changed" };
+const NOTICES = { revoked: "canary revoked", destination_changed: "canary alert destination changed",
+  secret_rotated: "canary device secret rotated" };
+const COALESCED = "Further changes from this device within 60s are not alerted separately.";
 const noticeText = event => NOTICES[event.notice] || "canary fired";
 const noticeEmoji = (event, type) => event.notice ? "⚠️" : type.emoji;
 
@@ -487,7 +489,7 @@ async function handleRegister(request, env, ctx) {
     await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, persistent: true }));
   }
   if (existing && !existing.revoked && existing.webhook_url !== webhook_url) {
-    await sendTamperAlert(request, env, ctx, token_id, existing, "destination_changed", webhook_url);
+    await sendTamperAlert(request, env, ctx, [[token_id, existing]], "destination_changed", webhook_url);
   }
   return json({ status: "registered", token_id });
 }
@@ -505,37 +507,46 @@ async function handleRevoke(request, env, ctx) {
     await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
     await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, revoked: true, persistent: true, revision: (record.revision || 0) + 1 }));
   }
-  if (record && !record.revoked) await sendTamperAlert(request, env, ctx, token_id, record, "revoked");
+  if (record && !record.revoked) await sendTamperAlert(request, env, ctx, [[token_id, record]], "revoked");
   return json({ status: "revoked", token_id });
 }
 
 // Management calls authenticate with the device secret from config.json, so a
 // process that read that file could silence a canary. Tell the previous
-// destination. One alert per device per notification window covers a disarm.
-async function sendTamperAlert(request, env, ctx, token, previous, notice, newWebhookURL) {
+// destinations. Coalescing is per device and destination, so changes routed
+// to a decoy webhook cannot consume the slot of a real one.
+async function sendTamperAlert(request, env, ctx, records, notice, newWebhookURL) {
   try {
-    const { webhooks } = await resolveWebhooks(token, env, previous);
-    if (!webhooks.length) return;
-    try {
-      await enforceRateLimit(env, "NOTIFICATION_RATE_LIMITER", `tamper:${previous.device_id}`);
-    } catch (error) {
-      if (error?.status === 429) return;
-      throw error;
+    const targets = new Map();
+    for (const [token, record] of records) {
+      for (const url of (await resolveWebhooks(token, env, record)).webhooks) {
+        if (!targets.has(url) && targets.size < 10) targets.set(url, [token, record]);
+      }
     }
-    if (env.SNARE_DB && !await storeFor(env).admitDeliveryAttempt(previous.device_id, Date.now())) return;
     let newHost = null;
     if (notice === "destination_changed") {
       try { newHost = newWebhookURL === "use-global" ? "operator default" : new URL(newWebhookURL).hostname; } catch { newHost = "unknown"; }
     }
-    const event = { ...extractMetadata(request, new URL(request.url)), id: crypto.randomUUID(), token,
-      device_id: previous.device_id, is_test: false, classification: "management", notice, new_destination_host: newHost };
-    const meta = { canaryType: previous.canary_type, label: previous.label, deviceId: previous.device_id };
-    const delivery = Promise.allSettled(webhooks.map(url => forwardAlert(url, event, meta, env))).then(results => {
-      if (results.some(result => result.status === "rejected")) console.error("TAMPER_ALERT_FAILED");
+    const metadata = extractMetadata(request, new URL(request.url));
+    const sends = [];
+    for (const [url, [token, record]] of targets) {
+      try {
+        await enforceRateLimit(env, "NOTIFICATION_RATE_LIMITER", `tamper:${record.device_id}:${(await destinationIdentity(url)).slice(7, 23)}`);
+      } catch (error) {
+        if (error?.status === 429) continue;
+        console.error("TAMPER_ALERT_FAILED reason=limiter_unavailable");
+      }
+      const event = { ...metadata, id: crypto.randomUUID(), token, device_id: record.device_id, is_test: false,
+        classification: "management", notice, new_destination_host: newHost };
+      const meta = { canaryType: record.canary_type, label: record.label, deviceId: record.device_id };
+      sends.push(forwardAlert(url, event, meta, env));
+    }
+    const delivery = Promise.allSettled(sends).then(results => {
+      if (results.some(result => result.status === "rejected")) console.error("TAMPER_ALERT_FAILED reason=delivery");
     });
     if (ctx?.waitUntil) ctx.waitUntil(delivery); else await delivery;
   } catch {
-    console.error("TAMPER_ALERT_FAILED");
+    console.error("TAMPER_ALERT_FAILED reason=internal");
   }
 }
 
@@ -543,7 +554,7 @@ async function sendTamperAlert(request, env, ctx, token, previous, notice, newWe
 
 // POST /api/rotate — update device secret hash for an existing device.
 // Requires: old secret for auth (proves ownership), new secret in body.
-async function handleRotateSecret(request, env) {
+async function handleRotateSecret(request, env, ctx) {
   const { device_id, new_secret } = validateManagementBody("rotate", await readManagementJSON(request));
   const auth = await validateAuth(request, env, device_id);
   if (!auth.ok) return json({ error: auth.error }, 401);
@@ -553,6 +564,11 @@ async function handleRotateSecret(request, env) {
   else {
     const record = await readKVRecord(env, `device:${device_id}`);
     await env.SNARE_KV.put(`device:${device_id}`, JSON.stringify({ ...record, secret_hash, rotated_at: new Date().toISOString() }));
+  }
+  // Legacy KV has no per-device token index, so only D1 deployments notify.
+  if (env.SNARE_DB) {
+    const tokens = await storeFor(env).activeTokens(device_id);
+    await sendTamperAlert(request, env, ctx, tokens.map(row => [row.token, row]), "secret_rotated");
   }
   return json({ status: "rotated", device_id });
 }
@@ -724,6 +740,7 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
   if (event.new_destination_host) {
     fields.push({ name: "New destination", value: event.new_destination_host, inline: false });
   }
+  if (event.notice) fields.push({ name: "Note", value: COALESCED, inline: false });
 
   // SDK hints — show what SDK/service was being called (from headers, not body)
   if (event.sdkHints?.amzTarget) {
@@ -782,6 +799,7 @@ function buildSlackPayload(event, meta, type, fromCloud) {
   if (event.new_destination_host) {
     fields.push({ title: "New destination", value: event.new_destination_host, short: false });
   }
+  if (event.notice) fields.push({ title: "Note", value: COALESCED, short: false });
 
   if (fromCloud && !isTest) {
     fields.push({ title: "⚠️ Source", value: `Cloud infrastructure: ${event.asnOrg}`, short: false });
@@ -831,6 +849,7 @@ function buildTelegramPayload(event, meta, type, fromCloud) {
   ];
 
   if (event.new_destination_host) lines.push(`<b>New destination:</b> ${escapeHTML(event.new_destination_host)}`);
+  if (event.notice) lines.push(`<i>${COALESCED}</i>`);
 
   if (fromCloud && !isTest) {
     lines.push("", `<b>Cloud infrastructure</b> — actor identity is unknown`);
@@ -872,6 +891,7 @@ function buildGenericPayload(event, meta, type, fromCloud) {
     },
     bot_score: event.botScore,
     ...(event.new_destination_host && { new_destination_host: event.new_destination_host }),
+    ...(event.notice && { note: COALESCED }),
     privacy:   "request_body_never_captured",
   };
 }

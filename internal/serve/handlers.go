@@ -276,7 +276,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prev != nil && prev.DeviceID == body.DeviceID && prev.WebhookURL != body.WebhookURL {
-		s.sendTamperAlert(r, prev, "destination_changed", body.WebhookURL)
+		s.sendTamperAlert(r, []*tokenReg{prev}, "destination_changed", body.WebhookURL)
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
@@ -335,7 +335,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prev != nil && prev.DeviceID == body.DeviceID {
-		s.sendTamperAlert(r, prev, "revoked", "")
+		s.sendTamperAlert(r, []*tokenReg{prev}, "revoked", "")
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
@@ -344,19 +344,23 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sendTamperAlert tells a token's previous destination that it was revoked or
-// redirected. Management calls authenticate with the device secret stored in
-// config.json, so whoever reads that file could otherwise silence a canary.
-// One alert per device per window covers a multi-token disarm.
-func (s *Server) sendTamperAlert(r *http.Request, prev *tokenReg, notice, newWebhookURL string) {
-	dest := prev.WebhookURL
-	if dest == "" || dest == "use-global" {
-		dest = s.cfg.WebhookURL
-	}
-	if dest == "" {
-		return
-	}
+// sendTamperAlert tells the previous destinations of regs that they were
+// revoked, redirected or had their device secret rotated. Management calls
+// authenticate with the device secret stored in config.json, so whoever reads
+// that file could otherwise silence a canary. Coalescing is per device and
+// destination, so changes routed to a decoy webhook cannot hide real ones.
+func (s *Server) sendTamperAlert(r *http.Request, regs []*tokenReg, notice, newWebhookURL string) {
 	now := time.Now().UTC()
+	newHost := ""
+	if notice == "destination_changed" {
+		newHost = "operator default"
+		if newWebhookURL != "use-global" {
+			newHost = "unknown"
+			if u, err := url.Parse(newWebhookURL); err == nil && u.Hostname() != "" {
+				newHost = u.Hostname()
+			}
+		}
+	}
 	s.tamperMu.Lock()
 	if s.tamperSent == nil {
 		s.tamperSent = map[string]time.Time{}
@@ -366,35 +370,43 @@ func (s *Server) sendTamperAlert(r *http.Request, prev *tokenReg, notice, newWeb
 			delete(s.tamperSent, id)
 		}
 	}
-	_, recent := s.tamperSent[prev.DeviceID]
-	if !recent {
-		s.tamperSent[prev.DeviceID] = now
+	type target struct {
+		dest string
+		reg  *tokenReg
+	}
+	var targets []target
+	for _, reg := range regs {
+		dest := reg.WebhookURL
+		if dest == "" || dest == "use-global" {
+			dest = s.cfg.WebhookURL
+		}
+		key := reg.DeviceID + "\x00" + dest
+		if _, recent := s.tamperSent[key]; dest == "" || recent {
+			continue
+		}
+		s.tamperSent[key] = now
+		targets = append(targets, target{dest, reg})
 	}
 	s.tamperMu.Unlock()
-	if recent {
-		return
-	}
-	e := event{
-		TokenID:   prev.TokenID,
-		DeviceID:  prev.DeviceID,
-		Timestamp: now.Format(time.RFC3339),
-		IP:        clientIP(r, s.trustedProxyNets),
-		UserAgent: r.Header.Get("User-Agent"),
-		Method:    r.Method,
-		Path:      r.URL.Path,
-		Notice:    notice,
-	}
-	if notice == "destination_changed" {
-		e.NewDestinationHost = "operator default"
-		if newWebhookURL != "use-global" {
-			e.NewDestinationHost = "unknown"
-			if u, err := url.Parse(newWebhookURL); err == nil && u.Hostname() != "" {
-				e.NewDestinationHost = u.Hostname()
-			}
+	for _, t := range targets {
+		e := event{
+			TokenID:            t.reg.TokenID,
+			DeviceID:           t.reg.DeviceID,
+			Timestamp:          now.Format(time.RFC3339),
+			IP:                 clientIP(r, s.trustedProxyNets),
+			UserAgent:          r.Header.Get("User-Agent"),
+			Method:             r.Method,
+			Path:               r.URL.Path,
+			Notice:             notice,
+			NewDestinationHost: newHost,
 		}
+		log.Printf("TAMPER_ALERT notice=%s token=*** ip=***", notice)
+		s.runAsync(func() {
+			if err := deliverWebhook(s.webhookClient, t.dest, e, t.reg); err != nil {
+				log.Printf("TAMPER_ALERT_FAILED reason=delivery token=***")
+			}
+		})
 	}
-	log.Printf("TAMPER_ALERT notice=%s token=*** ip=***", notice)
-	s.runAsync(func() { deliverWebhook(s.webhookClient, dest, e, prev) })
 }
 
 const tamperWindow = time.Minute
@@ -442,6 +454,11 @@ func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
 	if !updated {
 		jsonResp(w, http.StatusUnauthorized, map[string]string{"error": "unknown device_id"})
 		return
+	}
+	if regs, err := s.db.deviceTokens(body.DeviceID); err != nil {
+		log.Printf("TAMPER_ALERT_FAILED reason=lookup")
+	} else {
+		s.sendTamperAlert(r, regs, "secret_rotated", "")
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{

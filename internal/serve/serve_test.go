@@ -1064,7 +1064,7 @@ func TestHandleEventsFiltersByProofID(t *testing.T) {
 	}
 }
 
-func TestTamperAlertsPreviousDestinationOncePerDevice(t *testing.T) {
+func TestTamperAlertsPreviousDestinationOncePerWindow(t *testing.T) {
 	var bodies []string
 	whServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var buf bytes.Buffer
@@ -1151,5 +1151,87 @@ func TestTamperAlertTitles(t *testing.T) {
 	sl := buildSlackPayload(e, reg, canaryTypes["aws"], false)
 	if !strings.Contains(sl["text"].(string), "canary alert destination changed") {
 		t.Fatalf("slack text = %v", sl["text"])
+	}
+}
+
+type recordingTransport struct {
+	urls   []string
+	bodies []string
+	status int
+}
+
+func (rt *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r.Body)
+	rt.urls = append(rt.urls, r.URL.String())
+	rt.bodies = append(rt.bodies, buf.String())
+	return &http.Response{StatusCode: rt.status, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+func tamperFixture(t *testing.T) (*Server, *recordingTransport, func(http.HandlerFunc, string) int) {
+	t.Helper()
+	s := testServer(t)
+	rt := &recordingTransport{status: http.StatusOK}
+	s.webhookClient = &http.Client{Transport: rt}
+	if err := s.db.createDevice("dev-tamper-002", "tampersecret00000000000000000002"); err != nil {
+		t.Fatalf("createDevice: %v", err)
+	}
+	call := func(handler http.HandlerFunc, body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/x", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer tampersecret00000000000000000002")
+		rr := httptest.NewRecorder()
+		handler(rr, req)
+		return rr.Code
+	}
+	return s, rt, call
+}
+
+func TestTamperAlertDecoyDestinationCannotSilenceRealOne(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	const real = "https://hooks.slack.com/services/REAL/OWNER/HOOK"
+	const attacker = "https://discord.com/api/webhooks/1/attacker"
+	reg := func(token, hook string) string {
+		return `{"token_id":"` + token + `","device_id":"dev-tamper-002","webhook_url":"` + hook + `","canary_type":"aws","label":"prod"}`
+	}
+	for _, body := range []string{reg("tamper-real-0001", real), reg("tamper-decoy-001", attacker),
+		reg("tamper-decoy-001", attacker+"-2"), reg("tamper-decoy-001", attacker)} {
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	if code := call(s.handleRevoke, `{"token_id":"tamper-real-0001","device_id":"dev-tamper-002"}`); code != http.StatusOK {
+		t.Fatalf("revoke: %d", code)
+	}
+	if len(rt.urls) != 3 || rt.urls[2] != real || !strings.Contains(rt.bodies[2], "canary revoked") ||
+		!strings.Contains(rt.bodies[2], "not alerted separately") {
+		t.Fatalf("real destination was not alerted: %v", rt.urls)
+	}
+}
+
+func TestTamperAlertOnSecretRotationAndDeliveryFailure(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	rt.status = http.StatusInternalServerError
+	for _, body := range []string{
+		`{"token_id":"tamper-rot-00001","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/A","canary_type":"aws","label":"a"}`,
+		`{"token_id":"tamper-rot-00002","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/A","canary_type":"aws","label":"b"}`,
+		`{"token_id":"tamper-rot-00003","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/B","canary_type":"aws","label":"c"}`,
+	} {
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	var code int
+	logs := captureLogs(t, func() {
+		code = call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000002"}`)
+	})
+	if code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 2 || !strings.Contains(rt.bodies[0], "device secret rotated") || strings.Contains(rt.bodies[0], "newsecret") {
+		t.Fatalf("unexpected rotation alerts: %v %v", rt.urls, rt.bodies)
+	}
+	if !strings.Contains(logs, "TAMPER_ALERT_FAILED reason=delivery") {
+		t.Fatalf("delivery failure not logged: %s", logs)
 	}
 }

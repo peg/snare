@@ -161,6 +161,12 @@ export class D1Store {
     return Boolean(existing && existing.device_id === deviceId && existing.revoked);
   }
 
+  async activeTokens(deviceId, limit = 100) {
+    const { results } = await this.statement(`SELECT * FROM tokens WHERE device_id = ? AND revoked = 0
+      ORDER BY registered_at, token LIMIT ?`, deviceId, limit).all();
+    return results.map(row => ({ ...row, revoked: false }));
+  }
+
   async getEvents(token, { proofId = null, limit = 10 } = {}) {
     integer(limit, 1, 100, "event limit");
     const result = proofId === null
