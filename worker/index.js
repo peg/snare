@@ -69,6 +69,10 @@ const CANARY_TYPES = {
 
 const DEFAULT_TYPE = { emoji: "🪤", color: 0xB2121A, name: "Canary" };
 
+const NOTICES = { revoked: "canary revoked", destination_changed: "canary alert destination changed" };
+const noticeText = event => NOTICES[event.notice] || "canary fired";
+const noticeEmoji = (event, type) => event.notice ? "⚠️" : type.emoji;
+
 // Cloud infrastructure context; this does not establish AI or attacker origin.
 const CLOUD_PROVIDERS = [
   "amazon", "google", "microsoft", "openai", "anthropic",
@@ -163,7 +167,7 @@ export default {
           "/api/revoke": handleRevoke, "/api/rotate": handleRotateSecret };
         if (Object.hasOwn(routes, url.pathname)) {
           if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
-          return await routes[url.pathname](request, env);
+          return await routes[url.pathname](request, env, ctx);
         }
         const eventMatch = url.pathname.match(/^\/api\/events\/([a-zA-Z0-9_-]{8,80})$/);
         if (eventMatch && request.method === "GET") return await handleEvents(eventMatch[1], request, env);
@@ -452,7 +456,7 @@ async function handleCreateDevice(request, env) {
 
 // ─── Registration ───────────────────────────────────────────────────────────
 
-async function handleRegister(request, env) {
+async function handleRegister(request, env, ctx) {
   const body = validateManagementBody("register", await readManagementJSON(request));
   const { token_id, webhook_url, device_id } = body;
   const auth = await validateAuth(request, env, device_id);
@@ -482,10 +486,13 @@ async function handleRegister(request, env) {
     await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
     await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, persistent: true }));
   }
+  if (existing && !existing.revoked && existing.webhook_url !== webhook_url) {
+    await sendTamperAlert(request, env, ctx, token_id, existing, "destination_changed", webhook_url);
+  }
   return json({ status: "registered", token_id });
 }
 
-async function handleRevoke(request, env) {
+async function handleRevoke(request, env, ctx) {
   const { token_id, device_id } = validateManagementBody("revoke", await readManagementJSON(request));
   const auth = await validateAuth(request, env, device_id);
   if (!auth.ok) return json({ error: auth.error }, 401);
@@ -498,7 +505,38 @@ async function handleRevoke(request, env) {
     await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
     await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, revoked: true, persistent: true, revision: (record.revision || 0) + 1 }));
   }
+  if (record && !record.revoked) await sendTamperAlert(request, env, ctx, token_id, record, "revoked");
   return json({ status: "revoked", token_id });
+}
+
+// Management calls authenticate with the device secret from config.json, so a
+// process that read that file could silence a canary. Tell the previous
+// destination. One alert per device per notification window covers a disarm.
+async function sendTamperAlert(request, env, ctx, token, previous, notice, newWebhookURL) {
+  try {
+    const { webhooks } = await resolveWebhooks(token, env, previous);
+    if (!webhooks.length) return;
+    try {
+      await enforceRateLimit(env, "NOTIFICATION_RATE_LIMITER", `tamper:${previous.device_id}`);
+    } catch (error) {
+      if (error?.status === 429) return;
+      throw error;
+    }
+    if (env.SNARE_DB && !await storeFor(env).admitDeliveryAttempt(previous.device_id, Date.now())) return;
+    let newHost = null;
+    if (notice === "destination_changed") {
+      try { newHost = newWebhookURL === "use-global" ? "operator default" : new URL(newWebhookURL).hostname; } catch { newHost = "unknown"; }
+    }
+    const event = { ...extractMetadata(request, new URL(request.url)), id: crypto.randomUUID(), token,
+      device_id: previous.device_id, is_test: false, classification: "management", notice, new_destination_host: newHost };
+    const meta = { canaryType: previous.canary_type, label: previous.label, deviceId: previous.device_id };
+    const delivery = Promise.allSettled(webhooks.map(url => forwardAlert(url, event, meta, env))).then(results => {
+      if (results.some(result => result.status === "rejected")) console.error("TAMPER_ALERT_FAILED");
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(delivery); else await delivery;
+  } catch {
+    console.error("TAMPER_ALERT_FAILED");
+  }
 }
 
 // ─── Device secret rotation ──────────────────────────────────────────────────
@@ -521,8 +559,8 @@ async function handleRotateSecret(request, env) {
 
 // ─── Webhook resolution ─────────────────────────────────────────────────────
 
-async function resolveWebhooks(token, env) {
-  const record = await getTokenRecord(token, env);
+async function resolveWebhooks(token, env, known) {
+  const record = known || await getTokenRecord(token, env);
   if (!record || record.revoked || !record.device_id) return { webhooks: [], meta: {}, registered: false };
   const meta = { canaryType: record.canary_type, label: record.label, deviceId: record.device_id };
   const destinations = isAllowedWebhookURL(record.webhook_url, env) ? [record.webhook_url]
@@ -668,9 +706,9 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
   if (isTest) {
     title = `🧪 Test alert — ${type.name}`;
   } else if (meta.label) {
-    title = `${type.emoji} ${type.name} canary fired — ${meta.label}`;
+    title = `${noticeEmoji(event, type)} ${type.name} ${noticeText(event)} — ${meta.label}`;
   } else {
-    title = `${type.emoji} ${type.name} canary fired`;
+    title = `${noticeEmoji(event, type)} ${type.name} ${noticeText(event)}`;
   }
 
   const fields = [
@@ -682,6 +720,10 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
     { name: "Network",  value: network,               inline: true  },
     { name: "UA",       value: `\`${(event.userAgent || "unknown").slice(0, 120)}\``, inline: false },
   ];
+
+  if (event.new_destination_host) {
+    fields.push({ name: "New destination", value: event.new_destination_host, inline: false });
+  }
 
   // SDK hints — show what SDK/service was being called (from headers, not body)
   if (event.sdkHints?.amzTarget) {
@@ -725,9 +767,9 @@ function buildSlackPayload(event, meta, type, fromCloud) {
   if (isTest) {
     title = `🧪 Test alert — ${type.name}`;
   } else if (meta.label) {
-    title = `${type.emoji} *${type.name} canary fired* — ${meta.label}`;
+    title = `${noticeEmoji(event, type)} *${type.name} ${noticeText(event)}* — ${meta.label}`;
   } else {
-    title = `${type.emoji} *${type.name} canary fired*`;
+    title = `${noticeEmoji(event, type)} *${type.name} ${noticeText(event)}*`;
   }
 
   const fields = [
@@ -736,6 +778,10 @@ function buildSlackPayload(event, meta, type, fromCloud) {
     { title: "Location", value: location,                                     short: true  },
     { title: "UA",       value: (event.userAgent || "unknown").slice(0, 100), short: false },
   ];
+
+  if (event.new_destination_host) {
+    fields.push({ title: "New destination", value: event.new_destination_host, short: false });
+  }
 
   if (fromCloud && !isTest) {
     fields.push({ title: "⚠️ Source", value: `Cloud infrastructure: ${event.asnOrg}`, short: false });
@@ -767,9 +813,9 @@ function buildTelegramPayload(event, meta, type, fromCloud) {
   if (isTest) {
     title = `🧪 <b>Test alert — ${type.name}</b>`;
   } else if (meta.label) {
-    title = `${type.emoji} <b>${type.name} canary fired — ${escapeHTML(meta.label)}</b>`;
+    title = `${noticeEmoji(event, type)} <b>${type.name} ${noticeText(event)} — ${escapeHTML(meta.label)}</b>`;
   } else {
-    title = `${type.emoji} <b>${type.name} canary fired</b>`;
+    title = `${noticeEmoji(event, type)} <b>${type.name} ${noticeText(event)}</b>`;
   }
 
   const lines = [
@@ -784,6 +830,8 @@ function buildTelegramPayload(event, meta, type, fromCloud) {
     `<b>UA:</b> <code>${escapeHTML((event.userAgent || "unknown").slice(0, 100))}</code>`,
   ];
 
+  if (event.new_destination_host) lines.push(`<b>New destination:</b> ${escapeHTML(event.new_destination_host)}`);
+
   if (fromCloud && !isTest) {
     lines.push("", `<b>Cloud infrastructure</b> — actor identity is unknown`);
   }
@@ -795,7 +843,7 @@ function buildTelegramPayload(event, meta, type, fromCloud) {
 
 function buildGenericPayload(event, meta, type, fromCloud) {
   return {
-    event:       "canary.fired",
+    event:       event.notice ? `canary.${event.notice}` : "canary.fired",
     id:          event.id || null,
     proof_id:    event.proof_id || null,
     classification: event.classification || "activity",
@@ -823,6 +871,7 @@ function buildGenericPayload(event, meta, type, fromCloud) {
       // body: intentionally omitted — snare never captures request bodies
     },
     bot_score: event.botScore,
+    ...(event.new_destination_host && { new_destination_host: event.new_destination_host }),
     privacy:   "request_body_never_captured",
   };
 }

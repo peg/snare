@@ -20,6 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Callback replies to kubectl and npm are a plain 401 JSON instead of an image, on the hosted Worker and `snare serve`.
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.
+- Revoking an active canary or changing its webhook sends a "canary revoked" or "alert destination changed" alert to the previous webhook, on the hosted Worker and `snare serve`, so a stolen device secret cannot silence canaries unnoticed. One alert per device per minute covers a full `snare disarm`.
 
 ## [0.6.0] - 2026-11-28
 

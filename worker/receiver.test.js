@@ -150,6 +150,46 @@ describe("integrated receiver admission and evidence", () => {
     expect((await store.getToken(TOKEN)).device_id).toBe(owner);
   });
 
+  it("alerts the previous destination when a token is revoked or redirected, once per device window", async () => {
+    const { env } = fixture();
+    const seen = new Set();
+    env.NOTIFICATION_RATE_LIMITER.limit.mockImplementation(async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const second = "receiver-token-87654321";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, owner, { token_id: second })).status).toBe(200);
+    expect((await register(env, owner)).status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    const evil = "https://discord.com/api/webhooks/1/attacker-secret-path";
+    expect((await register(env, owner, { webhook_url: evil, label: "moved" })).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe(WEBHOOK);
+    expect(init.body).toContain("canary alert destination changed");
+    expect(init.body).toContain("discord.com");
+    expect(init.body).toContain("192.0.2.1");
+    expect(init.body).not.toContain("attacker-secret-path");
+    expect(init.body).not.toContain(SECRET);
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    seen.clear();
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: owner }))).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][0]).toBe(evil);
+    expect(fetch.mock.calls[1][1].body).toContain("canary revoked");
+  });
+
+  it("keeps management working when a tamper alert cannot be delivered", async () => {
+    const { env, store } = fixture();
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await store.getToken(TOKEN)).revoked).toBe(true);
+  });
+
   it("returns the newest page and finds an old proof before limiting a 40-event history", async () => {
     const { env } = fixture();
     const owner = await enroll(env);

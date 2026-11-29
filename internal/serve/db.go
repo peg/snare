@@ -289,6 +289,9 @@ type event struct {
 	// Resolved from token registration (not stored in events)
 	CanaryType string
 	Label      string
+	// Set only on management alerts, never stored.
+	Notice             string
+	NewDestinationHost string
 }
 
 // insertEvent stores a new canary event.

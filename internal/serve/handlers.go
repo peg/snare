@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -253,6 +254,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prev, err := s.db.getToken(body.TokenID)
+	if err != nil {
+		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 	if err := s.db.upsertToken(tokenReg{
 		TokenID:      body.TokenID,
 		DeviceID:     body.DeviceID,
@@ -268,6 +274,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		log.Printf("upsertToken: %v", err)
 		return
+	}
+	if prev != nil && prev.DeviceID == body.DeviceID && prev.WebhookURL != body.WebhookURL {
+		s.sendTamperAlert(r, prev, "destination_changed", body.WebhookURL)
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
@@ -312,6 +321,11 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prev, err := s.db.getToken(body.TokenID)
+	if err != nil {
+		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 	if err := s.db.revokeToken(body.TokenID, body.DeviceID); err != nil {
 		if errors.Is(err, errTokenOwned) {
 			jsonResp(w, http.StatusForbidden, map[string]string{"error": "device_id mismatch — only the owner can revoke"})
@@ -320,12 +334,70 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
+	if prev != nil && prev.DeviceID == body.DeviceID {
+		s.sendTamperAlert(r, prev, "revoked", "")
+	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
 		"status":   "revoked",
 		"token_id": body.TokenID,
 	})
 }
+
+// sendTamperAlert tells a token's previous destination that it was revoked or
+// redirected. Management calls authenticate with the device secret stored in
+// config.json, so whoever reads that file could otherwise silence a canary.
+// One alert per device per window covers a multi-token disarm.
+func (s *Server) sendTamperAlert(r *http.Request, prev *tokenReg, notice, newWebhookURL string) {
+	dest := prev.WebhookURL
+	if dest == "" || dest == "use-global" {
+		dest = s.cfg.WebhookURL
+	}
+	if dest == "" {
+		return
+	}
+	now := time.Now().UTC()
+	s.tamperMu.Lock()
+	if s.tamperSent == nil {
+		s.tamperSent = map[string]time.Time{}
+	}
+	for id, at := range s.tamperSent {
+		if now.Sub(at) >= tamperWindow {
+			delete(s.tamperSent, id)
+		}
+	}
+	_, recent := s.tamperSent[prev.DeviceID]
+	if !recent {
+		s.tamperSent[prev.DeviceID] = now
+	}
+	s.tamperMu.Unlock()
+	if recent {
+		return
+	}
+	e := event{
+		TokenID:   prev.TokenID,
+		DeviceID:  prev.DeviceID,
+		Timestamp: now.Format(time.RFC3339),
+		IP:        clientIP(r, s.trustedProxyNets),
+		UserAgent: r.Header.Get("User-Agent"),
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		Notice:    notice,
+	}
+	if notice == "destination_changed" {
+		e.NewDestinationHost = "operator default"
+		if newWebhookURL != "use-global" {
+			e.NewDestinationHost = "unknown"
+			if u, err := url.Parse(newWebhookURL); err == nil && u.Hostname() != "" {
+				e.NewDestinationHost = u.Hostname()
+			}
+		}
+	}
+	log.Printf("TAMPER_ALERT notice=%s token=*** ip=***", notice)
+	s.runAsync(func() { deliverWebhook(s.webhookClient, dest, e, prev) })
+}
+
+const tamperWindow = time.Minute
 
 // ─── POST /api/rotate ────────────────────────────────────────────────────────
 

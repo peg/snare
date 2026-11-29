@@ -251,9 +251,9 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	if e.IsTest {
 		title = fmt.Sprintf("🧪 Test alert — %s", ct.Name)
 	} else if reg != nil && reg.Label != "" {
-		title = fmt.Sprintf("%s %s canary fired — %s", ct.Emoji, ct.Name, reg.Label)
+		title = fmt.Sprintf("%s %s %s — %s", noticeEmoji(e, ct), ct.Name, noticeText(e), reg.Label)
 	} else {
-		title = fmt.Sprintf("%s %s canary fired", ct.Emoji, ct.Name)
+		title = fmt.Sprintf("%s %s %s", noticeEmoji(e, ct), ct.Name, noticeText(e))
 	}
 
 	fields := []map[string]interface{}{
@@ -264,6 +264,9 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 		{"name": "Location", "value": loc, "inline": true},
 		{"name": "Network", "value": network, "inline": true},
 		{"name": "UA", "value": "`" + truncate(e.UserAgent, 120) + "`", "inline": false},
+	}
+	if e.NewDestinationHost != "" {
+		fields = append(fields, map[string]interface{}{"name": "New destination", "value": e.NewDestinationHost, "inline": false})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]interface{}{
@@ -301,9 +304,9 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 	if e.IsTest {
 		title = fmt.Sprintf("🧪 Test alert — %s", ct.Name)
 	} else if reg != nil && reg.Label != "" {
-		title = fmt.Sprintf("%s *%s canary fired* — %s", ct.Emoji, ct.Name, reg.Label)
+		title = fmt.Sprintf("%s *%s %s* — %s", noticeEmoji(e, ct), ct.Name, noticeText(e), reg.Label)
 	} else {
-		title = fmt.Sprintf("%s *%s canary fired*", ct.Emoji, ct.Name)
+		title = fmt.Sprintf("%s *%s %s*", noticeEmoji(e, ct), ct.Name, noticeText(e))
 	}
 
 	fields := []map[string]string{
@@ -311,6 +314,9 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 		{"title": "IP", "value": e.IP, "short": "true"},
 		{"title": "Location", "value": loc, "short": "true"},
 		{"title": "UA", "value": truncate(e.UserAgent, 100), "short": "false"},
+	}
+	if e.NewDestinationHost != "" {
+		fields = append(fields, map[string]string{"title": "New destination", "value": e.NewDestinationHost, "short": "false"})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]string{
@@ -338,8 +344,12 @@ func buildGenericPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 		canaryType = reg.CanaryType
 		label = reg.Label
 	}
-	return map[string]interface{}{
-		"event":       "canary.fired",
+	name := "canary.fired"
+	if e.Notice != "" {
+		name = "canary." + e.Notice
+	}
+	payload := map[string]interface{}{
+		"event":       name,
 		"is_test":     e.IsTest,
 		"token":       e.TokenID,
 		"canary_type": canaryType,
@@ -362,6 +372,29 @@ func buildGenericPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 		},
 		"privacy": "request_body_never_captured",
 	}
+	if e.NewDestinationHost != "" {
+		payload["new_destination_host"] = e.NewDestinationHost
+	}
+	return payload
+}
+
+var notices = map[string]string{
+	"revoked":             "canary revoked",
+	"destination_changed": "canary alert destination changed",
+}
+
+func noticeText(e event) string {
+	if t, ok := notices[e.Notice]; ok {
+		return t
+	}
+	return "canary fired"
+}
+
+func noticeEmoji(e event, ct canaryTypeMeta) string {
+	if e.Notice != "" {
+		return "⚠️"
+	}
+	return ct.Emoji
 }
 
 func joinNonEmpty(parts ...string) string {
