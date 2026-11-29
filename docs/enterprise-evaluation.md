@@ -104,6 +104,10 @@ See:
 - [Datadog](integrations/datadog.md)
 - [Microsoft Sentinel](integrations/sentinel.md)
 
+## Rolling out to a fleet
+
+After the pilot, see [Fleet deployment](fleet.md) for unattended installs, the Ansible role and receiver sizing.
+
 ## Self-hosting decision
 
 Use managed `snare.sh` for a quick lab. Self-host when you need one or more of the following:

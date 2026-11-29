@@ -178,6 +178,7 @@ Advanced:
 
 Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
+                               also: SNARE_WEBHOOK env var
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --all                        plant all canary types except deprecated ones
   --select                     interactive checklist to pick which canaries to arm

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -211,6 +212,7 @@ Use --all to arm every non-deprecated canary type, or --select to pick interacti
 
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
+                     also: SNARE_WEBHOOK env var, which keeps it out of process lists
   --label <name>     name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --all              plant all canary types except deprecated ones
   --select           interactive checklist to pick which canaries to arm
@@ -223,6 +225,11 @@ Examples:
   snare arm --all --webhook <url>
   snare arm --select --webhook <url>
 
+Unattended runs (no terminal on stdin) never prompt, and exit non-zero if any
+canary fails to plant, register or pass the test alert. Re-runs plant missing
+types, restore deleted canary files with the same token, and send a test alert
+only when something new was planted or the webhook changed.
+
 Naming tip:
   Use --label to make canaries look like real dormant infrastructure credentials.
   A name like "prod-admin-legacy-2024" looks plausible to a compromised agent
@@ -232,6 +239,9 @@ Naming tip:
 	}
 
 	webhookURL := flagValue(args, "--webhook")
+	if webhookURL == "" {
+		webhookURL = strings.TrimSpace(os.Getenv("SNARE_WEBHOOK"))
+	}
 	label := flagValue(args, "--label")
 	dryRun := hasFlag(args, "--dry-run")
 	armAll := hasFlag(args, "--all")
@@ -251,6 +261,7 @@ Naming tip:
 	if err != nil {
 		fatal(err)
 	}
+	webhookChanged := false
 
 	if dryRun {
 		if cfg == nil {
@@ -265,8 +276,11 @@ Naming tip:
 			fmt.Printf("  ✓ already initialized (device: %s)\n", cfg.DeviceID)
 		}
 	} else if cfg == nil {
-		// First time — need webhook URL
-		if webhookURL == "" {
+		interactive := stdinIsTerminal()
+		if webhookURL == "" && !interactive && os.Getenv("SNARE_CALLBACK_BASE") == "" {
+			fatal(fmt.Errorf("no terminal and no webhook: set --webhook or SNARE_WEBHOOK, or SNARE_CALLBACK_BASE for a receiver with a default destination"))
+		}
+		if webhookURL == "" && interactive {
 			// Try interactive init
 			fmt.Println()
 			guidedInit(false, true)
@@ -281,18 +295,18 @@ Naming tip:
 				fatal(err)
 			}
 			fmt.Printf("  ✓ initialized (device: %s)\n", cfg.DeviceID)
+			if webhookURL == "" {
+				fmt.Println("  ⚠  no webhook set, so alerts only reach the receiver's default destination, if any.")
+			}
 		}
 	} else {
-		// Already initialized — update webhook if provided
 		if webhookURL != "" && webhookURL != cfg.WebhookURL {
+			// Saved after existing canaries move to it, so a failed move is
+			// retried on the next run.
+			webhookChanged = true
 			cfg.WebhookURL = webhookURL
-			if err := cfg.Save(); err != nil {
-				fatal(fmt.Errorf("updating webhook: %w", err))
-			}
-			fmt.Printf("  ✓ webhook updated\n")
-		} else {
-			fmt.Printf("  ✓ already initialized (device: %s)\n", cfg.DeviceID)
 		}
+		fmt.Printf("  ✓ already initialized (device: %s)\n", cfg.DeviceID)
 		if cfg.WebhookURL == "" {
 			fmt.Println("  ⚠  no webhook set, so alerts only reach the receiver's default destination, if any.")
 			fmt.Println("     Add yours with `snare config set webhook <url>`.")
@@ -334,18 +348,22 @@ Naming tip:
 
 	planted := 0
 	skipped := 0
+	failed := 0
 	unregistered := 0
+	moveFailed := 0
 	for _, bt := range armTypes {
 		warnIfDeprecated(bt)
 		params, err := buildParams(bt, label, cfg)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ✗ %s: %v\n", bt, err)
+			failed++
 			continue
 		}
 
 		paths, err := bait.DefaultPaths(bt)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ✗ %s: %v\n", bt, err)
+			failed++
 			continue
 		}
 
@@ -356,17 +374,39 @@ Naming tip:
 				continue
 			}
 
-			// Check if this type is already planted at this path
-			alreadyPlanted := false
+			// Some types pick a fresh filename when the previous one exists,
+			// so a re-run matches on type alone to stay idempotent.
+			var armed *manifest.Canary
 			for _, c := range m.Active() {
-				if c.Type == string(bt) && c.Path == path {
-					alreadyPlanted = true
+				if c.Type == string(bt) {
+					armed = &c
 					break
 				}
 			}
-			if alreadyPlanted {
-				fmt.Printf("    ○ %-12s %s (already armed)\n", bt, path)
-				skipped++
+			if armed != nil {
+				state := "already armed"
+				// Restoring the same bytes keeps the token, so a copy taken
+				// before the file vanished still alerts.
+				if _, err := os.Stat(armed.Path); os.IsNotExist(err) {
+					if err := restoreCanary(*armed); err != nil {
+						fmt.Fprintf(os.Stderr, "    ✗ %-12s restore: %v\n", bt, err)
+						failed++
+						continue
+					}
+					state = "restored"
+				}
+				if webhookChanged {
+					if err := registerToken(cfg, armed.ID, armed.Type, armed.Label); err != nil {
+						fmt.Fprintf(os.Stderr, "    ⚠  %-12s webhook update failed: %v\n", bt, err)
+						moveFailed++
+					}
+				}
+				fmt.Printf("    ○ %-12s %s (%s)\n", bt, armed.Path, state)
+				if state == "restored" {
+					planted++
+				} else {
+					skipped++
+				}
 				continue
 			}
 
@@ -374,6 +414,7 @@ Naming tip:
 			preview, err := bait.Plant(bt, params, path, true, true)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s %v\n", bt, err)
+				failed++
 				continue
 			}
 
@@ -391,6 +432,7 @@ Naming tip:
 			}
 			if err := m.AddPending(c); err != nil {
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s manifest: %v\n", bt, err)
+				failed++
 				continue
 			}
 
@@ -398,22 +440,29 @@ Naming tip:
 			if _, err := bait.Plant(bt, params, path, false); err != nil {
 				_ = m.Deactivate(params.TokenID, "plant-failed")
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s %v\n", bt, err)
+				failed++
 				continue
 			}
 
 			// Activate
 			if err := m.Activate(params.TokenID); err != nil {
 				fmt.Fprintf(os.Stderr, "    ⚠  %-12s planted but activation failed\n", bt)
+				failed++
 				continue
 			}
 
 			// Register with snare.sh — always, so device owns the token for events auth.
 			// registerToken uses "use-global" sentinel when no local webhook configured.
+			// A canary that cannot alert is removed, so the next run replants it.
 			if err := registerToken(cfg, params.TokenID, string(bt), label); err != nil {
-				fmt.Fprintf(os.Stderr, "    ⚠  %-12s planted but registration failed: %v\n", bt, err)
-				fmt.Fprintf(os.Stderr, "       Canary is active but alerts may not be delivered.\n")
-				fmt.Fprintf(os.Stderr, "       Run `snare doctor` to diagnose.\n")
+				fmt.Fprintf(os.Stderr, "    ✗ %-12s registration failed, removed: %v\n", bt, err)
+				if rmErr := bait.Remove(c, false, false); rmErr != nil {
+					fmt.Fprintf(os.Stderr, "       could not remove it: %v. Run `snare repair`.\n", rmErr)
+				} else {
+					_ = m.Deactivate(params.TokenID, "unregistered")
+				}
 				unregistered++
+				continue
 			}
 
 			fmt.Printf("    ✓ %-12s %s\n", bt, path)
@@ -427,19 +476,32 @@ Naming tip:
 		return
 	}
 
+	if webhookChanged {
+		if moveFailed > 0 {
+			fmt.Fprintf(os.Stderr, "\n  ⚠  webhook not saved: %d canaries still use the old one. Re-run to retry.\n", moveFailed)
+		} else if err := cfg.Save(); err != nil {
+			fatal(fmt.Errorf("updating webhook: %w", err))
+		} else {
+			fmt.Println("\n  ✓ webhook updated")
+		}
+	}
+
 	// Step 3: Fire a test callback and confirm the receiver recorded it.
 	// The receiver cannot report whether the webhook itself accepted the
 	// alert, so the message says only what was observed.
-	fmt.Println()
-	{
+	if planted > 0 || webhookChanged {
+		fmt.Println()
 		live := runWebhookTest(cfg)
 		switch {
 		case live.RegisterErr != nil:
 			fmt.Fprintf(os.Stderr, "  ⚠  test token registration failed: %v\n", live.RegisterErr)
+			failed++
 		case live.FireErr != nil:
 			fmt.Fprintf(os.Stderr, "  ⚠  test callback failed: %v\n", live.FireErr)
+			failed++
 		case live.ObserveErr != nil:
 			fmt.Fprintf(os.Stderr, "  ⚠  test callback sent but not recorded: %v\n", live.ObserveErr)
+			failed++
 		default:
 			fmt.Println("  ✓ test callback recorded — check your alert channel for the test alert")
 		}
@@ -457,7 +519,7 @@ Naming tip:
 		}
 		fmt.Println()
 		if unregistered > 0 {
-			fmt.Printf("  ⚠  %d of them are not registered and will not alert. Run `snare repair`.\n", unregistered)
+			fmt.Printf("  ⚠  %d could not register and were removed. Re-run when the receiver is reachable.\n", unregistered)
 		}
 	}
 	fmt.Println()
@@ -472,4 +534,24 @@ Naming tip:
 	fmt.Println("    snare prove --run   safely trip each precision canary and confirm snare recorded it")
 	fmt.Println("    snare doctor        check health any time; it says what to fix")
 	fmt.Println("  Remove everything with `snare disarm`.")
+	if failed > 0 || unregistered > 0 || moveFailed > 0 || total == 0 {
+		os.Exit(1)
+	}
 }
+
+func restoreCanary(c manifest.Canary) error {
+	if err := os.MkdirAll(filepath.Dir(c.Path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(c.Content); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func stdinIsTerminal() bool { return isTerminal(int(os.Stdin.Fd())) }

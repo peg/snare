@@ -3,6 +3,7 @@
 These docs are written for security engineers evaluating, piloting, or operating Snare beyond a single local test.
 
 - [Enterprise evaluation](enterprise-evaluation.md) — data flow, files touched, safe pilot checklist, proof artifact workflow, and limitations.
+- [Fleet deployment](fleet.md) — unattended installs, the Ansible role, and choosing a receiver for many machines.
 - [Callback domains](custom-domain.md) — keep planted URLs from naming Snare, and run on your own domain.
 - [Self-hosting](self-hosting.md) — Docker Compose, `snare serve`, Cloudflare Worker deployment notes, reverse proxy guidance, backups, and upgrades.
 - [Receiver activation](receiver-activation.md) — D1 quotas, staged activation, private KV migration, and rollback boundaries.
