@@ -176,9 +176,7 @@ func Discoverable(dir string) bool {
 	return err == nil && filepath.Dir(dir) == filepath.Clean(root) && !strings.HasPrefix(filepath.Base(dir), ".")
 }
 
-// find returns the one folder in root holding snare state. It fails closed
-// when several do, or when a suggested name holds a snare config that is
-// unsafe to use, rather than starting over beside it.
+// sameDir reports whether a and b name the same directory.
 func sameDir(a, b string) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {
 		return true
@@ -188,6 +186,9 @@ func sameDir(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
+// find returns the one folder in root holding snare state. It fails closed
+// when several do, or when a suggested name holds a snare config that is
+// unsafe to use, rather than starting over beside it.
 func find(root string) (string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
