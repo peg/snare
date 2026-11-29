@@ -754,3 +754,18 @@ func TestManifestIsolation(t *testing.T) {
 		_ = err
 	}
 }
+
+func TestSubcommandHelpHasNoSideEffects(t *testing.T) {
+	for _, cmd := range []string{"disarm", "teardown", "uninstall", "rotate", "init", "plant", "status", "scan", "events", "test", "config"} {
+		for _, flag := range []string{"--help", "-h"} {
+			home := t.TempDir()
+			stdout, _, exitCode := runSnare(t, home, cmd, flag)
+			if exitCode != 0 || !strings.Contains(stdout, "snare arm") {
+				t.Errorf("%s %s: want usage and exit 0, got %d:\n%s", cmd, flag, exitCode, stdout)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) != 0 {
+				t.Errorf("%s %s wrote to HOME: %v", cmd, flag, entries)
+			}
+		}
+	}
+}
