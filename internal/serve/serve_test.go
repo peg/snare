@@ -1139,6 +1139,16 @@ func TestTamperAlertsPreviousDestinationOncePerWindow(t *testing.T) {
 	if len(bodies) != 2 || !strings.Contains(bodies[1], `"event":"canary.revoked"`) {
 		t.Fatalf("expected revoke alert, got %v", bodies)
 	}
+
+	s.tamperSent = nil
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-token-ccc333", DeviceID: deviceID, WebhookURL: "use-global",
+		CanaryType: "openai", Label: "prod", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatalf("upsertToken: %v", err)
+	}
+	call(s.handleRegister, `{"token_id":"tamper-token-ccc333","device_id":"dev-tamper-001","webhook_url":"use-global","canary_type":"aws","label":"prod"}`)
+	if len(bodies) != 3 || !strings.Contains(bodies[2], `"event":"canary.type_changed"`) {
+		t.Fatalf("expected type change alert, got %v", bodies)
+	}
 }
 
 func TestTamperAlertTitles(t *testing.T) {

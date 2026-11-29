@@ -70,7 +70,7 @@ const CANARY_TYPES = {
 const DEFAULT_TYPE = { emoji: "🪤", color: 0xB2121A, name: "Canary" };
 
 const NOTICES = { revoked: "canary revoked", destination_changed: "canary alert destination changed",
-  secret_rotated: "canary device secret rotated" };
+  type_changed: "canary type changed", secret_rotated: "canary device secret rotated" };
 const COALESCED = "Further changes to this destination within 60s are not alerted separately.";
 const noticeText = event => NOTICES[event.notice] || "canary fired";
 const noticeEmoji = (event, type) => event.notice ? "⚠️" : type.emoji;
@@ -488,8 +488,13 @@ async function handleRegister(request, env, ctx) {
     await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
     await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, persistent: true }));
   }
+  // A type change can reclassify real use as a probe, which also silences it.
+  // Untyped legacy records were imported as generic and get their type on re-arm.
   if (existing && !existing.revoked && existing.webhook_url !== webhook_url) {
     await sendTamperAlert(request, env, ctx, [[token_id, existing]], "destination_changed", webhook_url);
+  } else if (existing && !existing.revoked && existing.canary_type !== body.canary_type &&
+    existing.canary_type && existing.canary_type !== "generic") {
+    await sendTamperAlert(request, env, ctx, [[token_id, existing]], "type_changed");
   }
   return json({ status: "registered", token_id });
 }

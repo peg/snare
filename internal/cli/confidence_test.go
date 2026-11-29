@@ -1443,3 +1443,38 @@ func TestDisarmKeepsStateWhenRemovalFails(t *testing.T) {
 		t.Fatalf("state should survive a failed disarm (exit %d):\n%s", code, stdout)
 	}
 }
+
+func TestArmRetriesFailedTestAlert(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	env := map[string]string{"SNARE_CALLBACK_BASE": api.URL() + "/c", "SNARE_WEBHOOK": "https://hooks.example.test/fleet"}
+	if stdout, stderr, code := runSnareWithEnv(t, home, env, "arm"); code != 0 {
+		t.Fatalf("arm exit %d:\n%s\n%s", code, stdout, stderr)
+	}
+	path := filepath.Join(home, "state", "config.json")
+	pending := func() bool {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(data), `"test_pending": true`)
+	}
+
+	api.SetRegisterMisses(1000)
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), "{", "{\n  \"test_pending\": true,", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stdout, stderr, code := runSnareWithEnv(t, home, env, "arm"); code == 0 || !pending() {
+		t.Fatalf("arm with a pending test that fails again: exit %d, pending %v\n%s\n%s", code, pending(), stdout, stderr)
+	}
+	api.SetRegisterMisses(0)
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "arm")
+	if code != 0 || !strings.Contains(stdout, "test callback recorded") || pending() {
+		t.Fatalf("arm should retry the test alert and clear it: exit %d, pending %v\n%s\n%s", code, pending(), stdout, stderr)
+	}
+	if stdout, _, _ = runSnareWithEnv(t, home, env, "arm"); strings.Contains(stdout, "test callback") {
+		t.Fatalf("test alert sent again after it passed:\n%s", stdout)
+	}
+}

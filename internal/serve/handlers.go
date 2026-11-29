@@ -275,8 +275,13 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		log.Printf("upsertToken: %v", err)
 		return
 	}
-	if prev != nil && prev.DeviceID == body.DeviceID && prev.WebhookURL != body.WebhookURL {
-		s.sendTamperAlert(r, []*tokenReg{prev}, "destination_changed", body.WebhookURL)
+	// A type change can reclassify real use as a probe, which also silences it.
+	if prev != nil && prev.DeviceID == body.DeviceID {
+		if prev.WebhookURL != body.WebhookURL {
+			s.sendTamperAlert(r, []*tokenReg{prev}, "destination_changed", body.WebhookURL)
+		} else if prev.CanaryType != body.CanaryType && prev.CanaryType != "" && prev.CanaryType != "generic" {
+			s.sendTamperAlert(r, []*tokenReg{prev}, "type_changed", "")
+		}
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{

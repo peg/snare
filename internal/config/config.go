@@ -34,6 +34,7 @@ type Config struct {
 	CallbackBase string `json:"callback_base"`           // base of planted callback URLs
 	APIBaseURL   string `json:"api_base,omitempty"`      // receiver API; derived from CallbackBase when empty
 	WebhookURL   string `json:"webhook_url,omitempty"`   // optional local override
+	TestPending  bool   `json:"test_pending,omitempty"`  // last arm test alert failed; retry on next arm
 }
 
 // Load reads config.json. Returns (nil, nil) if not initialized.

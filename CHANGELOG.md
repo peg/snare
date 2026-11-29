@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
 ### Added
 - [Fleet deployment](docs/fleet.md) guide and an Ansible role for arming many machines and accounts.
 - `SNARE_WEBHOOK` sets the `arm` webhook, and `SNARE_VERSION` pins the release the installers fetch.
@@ -24,6 +26,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ### Fixed
 - Re-running `snare arm` no longer plants a second k8s, pypi-upload or mcp canary, restores deleted canary files with their original token, and moves existing canaries to a new webhook.
+- `snare arm` retries a failed test alert on the next run and exits non-zero until it passes, so an unattended re-run cannot hide it.
+- On Linux, local state under `~/.config` is found when `XDG_CONFIG_HOME` points elsewhere, and the reverse (for example a login shell and cron or sudo), instead of enrolling a second device.
 
 ### Removed
 - The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
@@ -38,7 +42,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.
 - `openai`, `anthropic` and `huggingface` canaries are planted as inert backups (`~/.env.bak`, `~/.env.local.bak`, `~/.env.hf.bak`). The old `~/.env` paths were picked up by dotenv loaders that search parent directories, which could send a project's real API key to the canary base URL. `snare doctor` and `snare status` warn about canaries left at the old paths; move each with `snare disarm --type <type> && snare plant --type <type>`. `disarm` and `scan` still find the old paths.
-- Revoking an active canary, changing its webhook or rotating the device secret alerts the previous webhook, on the hosted Worker (D1 only for rotation) and `snare serve`, so a stolen device secret cannot silence canaries unnoticed. Each is a single best-effort attempt, coalesced to one per webhook per minute, so a full `snare disarm` sends one.
+- Revoking an active canary, changing its webhook or type, or rotating the device secret alerts the previous webhook, on the hosted Worker (D1 only for rotation) and `snare serve`, so a stolen device secret cannot silence canaries unnoticed. Each is a single best-effort attempt, coalesced to one per webhook per minute, so a full `snare disarm` sends one.
+- `snare serve` no longer writes webhook URLs, which carry their secret, to its log when a delivery fails.
 
 ## [0.6.0] - 2026-11-28
 

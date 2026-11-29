@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -223,6 +224,10 @@ func deliverWebhook(client *http.Client, webhookURL string, e event, reg *tokenR
 
 	resp, err := client.Do(req)
 	if err != nil {
+		// *url.Error repeats the URL, which holds the webhook secret.
+		if ue := (*url.Error)(nil); errors.As(err, &ue) {
+			err = ue.Err
+		}
 		log.Printf("webhook delivery error token=*** url=***: %v", err)
 		return err
 	}
@@ -392,6 +397,7 @@ func buildGenericPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 var notices = map[string]string{
 	"revoked":             "canary revoked",
 	"destination_changed": "canary alert destination changed",
+	"type_changed":        "canary type changed",
 	"secret_rotated":      "canary device secret rotated",
 }
 
