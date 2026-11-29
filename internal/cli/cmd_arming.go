@@ -44,15 +44,14 @@ var allSelectEntries = []selectEntry{
 	{bait.TypeGCP, "high", "~/.config/gcloud/sa-*.json (token_uri)"},
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
 	// High-noisy: strong trigger, but global package config may fire during normal work
-	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect"},
+	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect, deprecated"},
 	// Medium: dotenv-dependent, DNS-dependent, or needs explicit credential scanning
 	{bait.TypeMCP, "medium", "~/.cursor/mcp.json.bak (inert config)"},
-	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror)"},
+	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror), deprecated"},
 	// Low: inert dotenv backups that fire only if something loads them explicitly
-	{bait.TypeOpenAI, "low", "~/.env.bak (inert backup, OPENAI_BASE_URL)"},
-	{bait.TypeAnthropic, "low", "~/.env.local.bak (inert backup, ANTHROPIC_BASE_URL)"},
-	{bait.TypeHuggingFace, "low", "~/.env.hf.bak (inert backup, HF_INFERENCE_ENDPOINT)"},
-	{bait.TypeGeneric, "low", "~/.env.production.bak (inert backup, API_BASE_URL)"},
+	{bait.TypeOpenAI, "low", "~/.env.bak (inert backup, OPENAI_BASE_URL), deprecated"},
+	{bait.TypeAnthropic, "low", "~/.env.local.bak (inert backup, ANTHROPIC_BASE_URL), deprecated"},
+	{bait.TypeHuggingFace, "low", "~/.env.hf.bak (inert backup, HF_INFERENCE_ENDPOINT), deprecated"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
@@ -210,12 +209,12 @@ By default, snare arm plants only the highest-signal canaries (awsproc, ssh, k8s
 These fire only on active credential use — near-zero false-positive risk.
 Running AI agents on this machine? Precision mode stays quiet during normal work
 unless a planted fake profile, host, cluster, repository, or package scope is actively used.
-Use --all to arm every canary type, or --select to pick interactively.
+Use --all to arm every non-deprecated canary type, or --select to pick interactively.
 
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
   --label <name>     name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --all              plant all canary types including dotenv-based ones
+  --all              plant all canary types except deprecated ones
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
   --help             show this help
@@ -327,9 +326,9 @@ Naming tip:
 		armMode = "custom"
 		fmt.Printf("  Custom mode: planting %s\n", strings.Join(names, ", "))
 	case armAll:
-		armTypes = allCanaryTypes
+		armTypes = defaultAllCanaryTypes()
 		armMode = "full"
-		fmt.Printf("  Full mode: planting all %d supported canary types (including dotenv-based)\n", len(allCanaryTypes))
+		fmt.Printf("  Full mode: planting all %d non-deprecated canary types\n", len(armTypes))
 	default:
 		fmt.Println("  Precision mode: planting active-use canaries only (awsproc, ssh, k8s, git, npm)")
 		fmt.Println("  These stay quiet unless a planted fake target is explicitly used.")
@@ -339,6 +338,7 @@ Naming tip:
 	skipped := 0
 	unregistered := 0
 	for _, bt := range armTypes {
+		warnIfDeprecated(bt)
 		params, err := buildParams(bt, label, cfg)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ✗ %s: %v\n", bt, err)

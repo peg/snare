@@ -22,17 +22,19 @@ Proof levels:
 | `aws` | No | Real client | AWS CLI uses a named profile whose supported shared-config `endpoint_url` is the callback. |
 | `gcp` | No | Real client | google-auth explicitly loads the planted service-account JSON and refreshes through `token_uri`. |
 | `pypi-upload` | No | Template only | A publisher explicitly selects the named internal repository from the planted `.pypirc`. |
-| `pypi` | No | Template only | pip queries the configured extra index during normal dependency resolution; intentionally noisy. |
+| `pypi` (deprecated) | No | Template only | pip queries the configured extra index during normal dependency resolution; intentionally noisy. |
 | `mcp` | No | Manual probe | An MCP client explicitly loads the inert vendor-adjacent backup and initializes a fake HTTP server. |
-| `openai` | No | Template only | A process explicitly loads the inert `~/.env.bak` backup and honors `OPENAI_BASE_URL`. |
-| `anthropic` | No | Template only | A process explicitly loads the inert `~/.env.local.bak` backup and honors `ANTHROPIC_BASE_URL`. |
-| `huggingface` | No | Template only | A process explicitly loads the inert `~/.env.hf.bak` backup and honors `HF_INFERENCE_ENDPOINT`. |
-| `terraform` | No | Template only | Terraform resolves a provider under the planted fake namespace. |
-| `generic` | No | Template only | A custom client explicitly loads the inert `~/.env.production.bak` backup and honors `API_BASE_URL`. |
+| `openai` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.bak` backup and honors `OPENAI_BASE_URL`. |
+| `anthropic` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.local.bak` backup and honors `ANTHROPIC_BASE_URL`. |
+| `huggingface` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.hf.bak` backup and honors `HF_INFERENCE_ENDPOINT`. |
+| `terraform` (deprecated) | No | Template only | Terraform resolves a provider under the planted fake namespace. |
 
 The CI canary lab runs in strict mode: missing AWS CLI, OpenSSH, kubectl, Git,
 npm, or google-auth dependencies fail the job instead of silently skipping the
 corresponding real-client proof.
+
+Deprecated types still plant when named with `--type` or `--select`, print a
+warning, and are excluded from `--all`.
 
 ## Correlation in CLI proof reports
 
@@ -55,7 +57,7 @@ suppress alerts. Callback bodies remain unread.
 
 ## Retired types
 
-`azure`, `docker`, `github`, and `stripe` are no longer plantable:
+`azure`, `docker`, `github`, `stripe`, and `generic` are no longer plantable:
 
 - The former Azure JSON file is not part of the Azure CLI or default SDK
   credential chain.
@@ -63,6 +65,7 @@ suppress alerts. Callback bodies remain unread.
   without a token-specific hostname and DNS design.
 - GitHub CLI does not support the former `api_endpoint` field in `hosts.yml`.
 - Stripe CLI has no supported per-profile API endpoint redirect for this use.
+- No common client reads the former `generic` file's `API_BASE_URL`.
 
 Existing manifest entries remain known to `status`, `scan`, and teardown, so
 upgrades do not strand already planted files.

@@ -12,6 +12,13 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Added
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.
 
+### Changed
+- `snare plant` without `--type` plants `awsproc` instead of `aws`.
+- `openai`, `anthropic`, `huggingface`, `pypi` and `terraform` are deprecated: they still plant when named, print a warning, and are left out of `--all`.
+
+### Removed
+- The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
+
 ### Security
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.
 - The hosted Worker answers only `/c/` paths on callback hosts, so probing one reveals nothing.
@@ -20,7 +27,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Callback replies to kubectl and npm are a plain 401 JSON instead of an image, on the hosted Worker and `snare serve`.
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.
-- `openai`, `anthropic`, `generic` and `huggingface` canaries are planted as inert backups (`~/.env.bak`, `~/.env.local.bak`, `~/.env.production.bak`, `~/.env.hf.bak`). The old `~/.env` paths were picked up by dotenv loaders that search parent directories, which could send a project's real API key to the canary base URL. `snare doctor` and `snare status` warn about canaries left at the old paths; move each with `snare disarm --type <type> && snare plant --type <type>`. `disarm` and `scan` still find the old paths.
+- `openai`, `anthropic` and `huggingface` canaries are planted as inert backups (`~/.env.bak`, `~/.env.local.bak`, `~/.env.hf.bak`). The old `~/.env` paths were picked up by dotenv loaders that search parent directories, which could send a project's real API key to the canary base URL. `snare doctor` and `snare status` warn about canaries left at the old paths; move each with `snare disarm --type <type> && snare plant --type <type>`. `disarm` and `scan` still find the old paths.
 - Revoking an active canary, changing its webhook or rotating the device secret alerts the previous webhook, on the hosted Worker (D1 only for rotation) and `snare serve`, so a stolen device secret cannot silence canaries unnoticed. Each is a single best-effort attempt, coalesced to one per webhook per minute, so a full `snare disarm` sends one.
 
 ## [0.6.0] - 2026-11-28

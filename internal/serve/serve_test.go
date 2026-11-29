@@ -175,9 +175,9 @@ func TestHandleCanary_storesEvent(t *testing.T) {
 		t.Fatalf("processAlert log did not include redacted canary marker: %q", logs)
 	}
 
-	events, err := s.db.getEvents(tokenID)
+	events, err := s.db.getProofEvents(tokenID, "")
 	if err != nil {
-		t.Fatalf("getEvents: %v", err)
+		t.Fatalf("getProofEvents: %v", err)
 	}
 	if len(events) < 1 {
 		t.Errorf("expected at least 1 event, got %d", len(events))
@@ -204,9 +204,9 @@ func TestHandleCanary_unregisteredTokenDoesNotStoreEvent(t *testing.T) {
 		t.Fatalf("unregistered token log did not include redacted marker: %q", logs)
 	}
 
-	events, err := s.db.getEvents(tokenID)
+	events, err := s.db.getProofEvents(tokenID, "")
 	if err != nil {
-		t.Fatalf("getEvents: %v", err)
+		t.Fatalf("getProofEvents: %v", err)
 	}
 	if len(events) != 0 {
 		t.Fatalf("unregistered token stored %d event(s), want 0", len(events))
@@ -233,9 +233,9 @@ func TestHandleCanary_unregisteredTestTokenDoesNotStoreOrWebhook(t *testing.T) {
 	const tokenID = "snare-test-unregistered123"
 	s.processAlert(tokenID, "1.2.3.4", "TestAgent/1.0", "GET", "/c/"+tokenID, "2024-01-01T00:00:00Z", true)
 
-	events, err := s.db.getEvents(tokenID)
+	events, err := s.db.getProofEvents(tokenID, "")
 	if err != nil {
-		t.Fatalf("getEvents: %v", err)
+		t.Fatalf("getProofEvents: %v", err)
 	}
 	if len(events) != 0 {
 		t.Fatalf("unregistered test token stored %d event(s), want 0", len(events))
@@ -702,8 +702,8 @@ func TestHandleEventsAfterRevokeStillRequiresOriginalOwner(t *testing.T) {
 
 	s.processAlert(tokenID, "1.2.3.4", "curl/8.0", "GET", "/c/"+tokenID, eventTimestamp, false)
 
-	if err := s.db.deleteToken(tokenID); err != nil {
-		t.Fatalf("deleteToken: %v", err)
+	if _, err := s.db.db.Exec(`DELETE FROM tokens WHERE token_id = ?`, tokenID); err != nil {
+		t.Fatalf("delete token: %v", err)
 	}
 
 	unauthReq := httptest.NewRequest(http.MethodGet, "/api/events/"+tokenID, nil)

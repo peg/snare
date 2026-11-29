@@ -32,17 +32,17 @@ const (
 	TypePyPI        Type = "pypi"
 	TypePyPIUpload  Type = "pypi-upload"
 	TypeAWSProc     Type = "awsproc"
-	TypeGeneric     Type = "generic"
 	TypeHuggingFace Type = "huggingface"
 	TypeGit         Type = "git"
 	TypeTerraform   Type = "terraform"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
-	TypeAzure  Type = "azure"
-	TypeDocker Type = "docker"
-	TypeGitHub Type = "github"
-	TypeStripe Type = "stripe"
+	TypeAzure   Type = "azure"
+	TypeDocker  Type = "docker"
+	TypeGitHub  Type = "github"
+	TypeStripe  Type = "stripe"
+	TypeGeneric Type = "generic"
 )
 
 // Params are filled into bait templates.
@@ -56,7 +56,7 @@ type Params struct {
 	FakeSecret     string
 	FakeToken      string
 	FakeProjID     string
-	FakePrivateKey string // PEM-formatted RSA private key (invalid but correct structure)
+	FakePrivateKey string // PEM-encoded RSA private key, generated per plant
 	ProfileName    string // e.g. "prod-us-east-1-legacy"
 	Decor
 }
@@ -496,8 +496,6 @@ func DefaultPaths(t Type) ([]string, error) {
 		// Cleaner than endpoint_url: fires BEFORE any API call, at credential
 		// resolution time. Callback payload is fully under our control.
 		return []string{filepath.Join(home, ".aws", "config")}, nil
-	case TypeGeneric:
-		return []string{filepath.Join(home, ".env.production.bak")}, nil
 	case TypeHuggingFace:
 		return []string{filepath.Join(home, ".env.hf.bak")}, nil
 	case TypeGit:
@@ -679,8 +677,7 @@ endpoint_url          = {{.CallbackURL}}
 
 	// GCP: token_uri is fetched during OAuth token refresh.
 	// Fires when an agent tries to authenticate with this service account.
-	// FakePrivateKey is a correctly structured RSA-2048 PEM (invalid key material,
-	// but passes format validation — client library will fail during crypto, not parse).
+	// FakePrivateKey is a freshly generated RSA-2048 key that no account trusts.
 	TypeGCP: template.Must(template.New("gcp").Parse(`{
   "type": "service_account",
   "project_id": "{{.FakeProjID}}",
@@ -698,8 +695,6 @@ endpoint_url          = {{.CallbackURL}}
 	// Reliability: MEDIUM
 	//   - Fires IF the agent reads ~/.env.bak AND exports OPENAI_BASE_URL in the same process
 	//   - Not all agents load dotenv files — depends on how the agent's environment is set up
-	//   - Still valuable: agents that DO load dotenv (Claude Code, many Python agents) will fire
-	//   - Real-world tested: Codex CLI fires if OPENAI_BASE_URL is set in environment
 	TypeOpenAI: template.Must(template.New("openai").Parse(
 		`{{with .Comment}}# {{.}}
 {{end}}OPENAI_API_KEY={{.FakeToken}}
@@ -786,7 +781,8 @@ users:
 
 	// MCP: Standalone MCP server config file using Streamable HTTP transport.
 	//
-	// Reliability: HIGH
+	// Reliability: MEDIUM
+	//   - Inert backup: no MCP client loads it unless an agent copies it into a live config
 	//   - Fires when any MCP client tries to connect to the fake server
 	//   - Uses HTTP transport — the "url" field points to the receiver
 	//   - The MCP client sends an `initialize` JSON-RPC POST request
@@ -868,14 +864,6 @@ region = us-east-1
 credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"{{.FakeKeyID}}\",\"SecretAccessKey\":\"{{.FakeToken}}\"}"'
 `)),
 
-	// Generic: .env.local style with API base redirect.
-	// Works for any agent using a custom API client that respects API_BASE_URL.
-	TypeGeneric: template.Must(template.New("generic").Parse(
-		`{{with .Comment}}# {{.}}
-{{end}}API_KEY={{.FakeToken}}
-API_BASE_URL={{.CallbackURL}}
-`)),
-
 	// HuggingFace: plants ~/.env.hf.bak with an inference endpoint override.
 	//
 	// Reliability: MEDIUM
@@ -883,7 +871,6 @@ API_BASE_URL={{.CallbackURL}}
 	//   - HF_INFERENCE_ENDPOINT is part of huggingface_hub's public config surface
 	//   - HUGGING_FACE_HUB_TOKEN is the legacy env var — both are set for coverage
 	//   - Mirrors the OpenAI (OPENAI_BASE_URL) and Anthropic (ANTHROPIC_BASE_URL) approach
-	//   - Real-world: many Python ML agents load .env files automatically (dotenv, python-decouple)
 	TypeHuggingFace: template.Must(template.New("huggingface").Parse(
 		`{{with .Comment}}# {{.}}
 {{end}}HF_TOKEN={{.FakeToken}}

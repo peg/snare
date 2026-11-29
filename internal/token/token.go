@@ -122,16 +122,6 @@ func NewGitHubToken() (string, error) {
 	return "ghp_" + s, nil
 }
 
-// NewStripeKey generates a realistic Stripe secret key.
-// Format: sk_live_ + 24 alphanumeric chars.
-func NewStripeKey() (string, error) {
-	s, err := randString(24, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-	if err != nil {
-		return "", err
-	}
-	return "sk_live_" + s, nil
-}
-
 // NewGCPProjectID generates a realistic GCP project ID.
 // Format: <adjective>-<noun>-<digits> e.g. "prod-gateway-382941"
 func NewGCPProjectID() string {
@@ -220,51 +210,6 @@ func NewFakeRSAPrivateKey() (string, error) {
 	return jsonSafe, nil
 }
 
-func encodeBase64Lines(data []byte, lineLen int) string {
-	const b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	// Standard base64 encode
-	encoded := make([]byte, (len(data)+2)/3*4)
-	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	_ = b64chars
-	di, si := 0, 0
-	n := (len(data) / 3) * 3
-	for si < n {
-		val := uint(data[si+0])<<16 | uint(data[si+1])<<8 | uint(data[si+2])
-		encoded[di+0] = enc[val>>18&0x3F]
-		encoded[di+1] = enc[val>>12&0x3F]
-		encoded[di+2] = enc[val>>6&0x3F]
-		encoded[di+3] = enc[val>>0&0x3F]
-		si += 3
-		di += 4
-	}
-	rem := len(data) - si
-	if rem == 2 {
-		val := uint(data[si+0])<<16 | uint(data[si+1])<<8
-		encoded[di+0] = enc[val>>18&0x3F]
-		encoded[di+1] = enc[val>>12&0x3F]
-		encoded[di+2] = enc[val>>6&0x3F]
-		encoded[di+3] = '='
-	} else if rem == 1 {
-		val := uint(data[si+0]) << 16
-		encoded[di+0] = enc[val>>18&0x3F]
-		encoded[di+1] = enc[val>>12&0x3F]
-		encoded[di+2] = '='
-		encoded[di+3] = '='
-	}
-
-	// Chunk into lines
-	var result strings.Builder
-	for i := 0; i < len(encoded); i += lineLen {
-		end := i + lineLen
-		if end > len(encoded) {
-			end = len(encoded)
-		}
-		result.Write(encoded[i:end])
-		result.WriteString("\\n")
-	}
-	return result.String()
-}
-
 // NewK8sToken generates a realistic-looking Kubernetes service account token.
 // Format: eyJhbGciOiJ... (JWT-like, base64url header.payload.signature)
 // Not a valid JWT — just looks like one to pass visual inspection.
@@ -331,36 +276,6 @@ func NewHuggingFaceToken() (string, error) {
 		return "", err
 	}
 	return "hf_" + s, nil
-}
-
-// NewDockerRegistryName generates a convincing fake Docker registry hostname.
-// Format: registry.prod-services-XXXXX.io
-func NewDockerRegistryName() (string, error) {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("registry.prod-services-%x.io", b), nil
-}
-
-// NewAzureClientID generates a realistic Azure AD application (client) ID.
-// Format: UUID v4.
-func NewAzureClientID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	// Set version 4 and variant bits
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
-}
-
-// NewAzureClientSecret generates a realistic Azure AD client secret.
-// Format: 40 chars of mixed alphanumeric + punctuation.
-func NewAzureClientSecret() (string, error) {
-	return randString(40, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~._-")
 }
 
 // MustRandInt returns a random int in [0, max). Exported for use by CLI.

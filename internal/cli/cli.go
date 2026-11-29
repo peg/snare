@@ -179,7 +179,7 @@ Advanced:
 Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --all                        plant all canary types including dotenv-based ones
+  --all                        plant all canary types except deprecated ones
   --select                     interactive checklist to pick which canaries to arm
   --dry-run                    show what would be planted without writing
 
@@ -192,8 +192,9 @@ Flags (prove):
 
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --type <type>                canary type: aws, awsproc, gcp, openai, anthropic, ssh, k8s, npm, mcp, pypi, pypi-upload, huggingface, git, terraform, generic
-  --all                        plant all canary types at once
+  --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload, mcp
+                               deprecated: openai, anthropic, huggingface, pypi, terraform
+  --all                        plant all canary types except deprecated ones
   --dry-run                    show what would be planted without writing anything
 
 Flags (disarm/teardown):
@@ -373,7 +374,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		} else {
 			p.ProfileName = o
 		}
-		p.FakeToken, err = token.NewGitHubToken() // JWT-like token for DB_TOKEN
+		p.FakeToken, err = token.NewGitHubToken() // DB_TOKEN value
 		if err != nil {
 			return p, err
 		}
@@ -421,13 +422,6 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		if err != nil {
 			return p, err
 		}
-
-	case bait.TypeGeneric:
-		p.FakeToken, err = token.NewGitHubToken() // reuse format
-		if err != nil {
-			return p, err
-		}
-		p.ProfileName = label
 
 	case bait.TypeHuggingFace:
 		p.FakeToken, err = token.NewHuggingFaceToken()

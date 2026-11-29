@@ -310,7 +310,11 @@ func legacyDotenvWarnings(active []manifest.Canary) []string {
 		switch c.Type {
 		case "openai", "anthropic", "generic", "huggingface":
 			if legacyDotenvNames[filepath.Base(c.Path)] {
-				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; move it: snare disarm --type %s && snare plant --type %s", c.Type, c.Path, c.Type, c.Type))
+				fix := fmt.Sprintf("move it: snare disarm --type %s && snare plant --type %s", c.Type, c.Type)
+				if c.Type == "generic" {
+					fix = "remove it: snare disarm --type generic"
+				}
+				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; %s", c.Type, c.Path, fix))
 			}
 		}
 	}
