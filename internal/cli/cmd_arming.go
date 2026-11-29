@@ -44,14 +44,13 @@ var allSelectEntries = []selectEntry{
 	{bait.TypeGCP, "high", "~/.config/gcloud/sa-*.json (token_uri)"},
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
 	// High-noisy: strong trigger, but global package config may fire during normal work
-	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect"},
+	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect, deprecated"},
 	// Medium: dotenv-dependent, DNS-dependent, or needs explicit credential scanning
-	{bait.TypeOpenAI, "medium", "~/.env (OPENAI_BASE_URL)"},
-	{bait.TypeAnthropic, "medium", "~/.env.local (ANTHROPIC_BASE_URL)"},
+	{bait.TypeOpenAI, "medium", "~/.env (OPENAI_BASE_URL), deprecated"},
+	{bait.TypeAnthropic, "medium", "~/.env.local (ANTHROPIC_BASE_URL), deprecated"},
 	{bait.TypeMCP, "medium", "~/.cursor/mcp.json.bak (inert config)"},
-	{bait.TypeHuggingFace, "medium", "~/.env.hf (HF_INFERENCE_ENDPOINT)"},
-	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror)"},
-	{bait.TypeGeneric, "medium", "~/.env.production (API_BASE_URL)"},
+	{bait.TypeHuggingFace, "medium", "~/.env.hf (HF_INFERENCE_ENDPOINT), deprecated"},
+	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror), deprecated"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
@@ -325,9 +324,9 @@ Naming tip:
 		armMode = "custom"
 		fmt.Printf("  Custom mode: planting %s\n", strings.Join(names, ", "))
 	case armAll:
-		armTypes = allCanaryTypes
+		armTypes = defaultAllCanaryTypes()
 		armMode = "full"
-		fmt.Printf("  Full mode: planting all %d supported canary types (including dotenv-based)\n", len(allCanaryTypes))
+		fmt.Printf("  Full mode: planting all %d non-deprecated canary types\n", len(armTypes))
 	default:
 		fmt.Println("  Precision mode: planting active-use canaries only (awsproc, ssh, k8s, git, npm)")
 		fmt.Println("  These stay quiet unless a planted fake target is explicitly used.")
@@ -337,6 +336,7 @@ Naming tip:
 	skipped := 0
 	unregistered := 0
 	for _, bt := range armTypes {
+		warnIfDeprecated(bt)
 		params, err := buildParams(bt, label, cfg)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ✗ %s: %v\n", bt, err)

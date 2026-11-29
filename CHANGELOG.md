@@ -12,6 +12,13 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Added
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.
 
+### Changed
+- `snare plant` without `--type` plants `awsproc` instead of `aws`.
+- `openai`, `anthropic`, `huggingface`, `pypi` and `terraform` are deprecated: they still plant when named, print a warning, and are left out of `--all`.
+
+### Removed
+- The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
+
 ### Security
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.
 - The hosted Worker answers only `/c/` paths on callback hosts, so probing one reveals nothing.
