@@ -121,8 +121,8 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    npx wrangler secret put WEBHOOK_ALLOWED_DOMAINS -c wrangler.private.jsonc  # see below
    ```
 
-   Webhooks must use `https://`. Discord, Slack, Telegram, Zapier, PagerDuty
-   and Teams work as is. For any other destination, set
+   Webhooks must use `https://`. Discord, Slack, Telegram, Zapier and
+   PagerDuty work as is. For any other destination, set
    `WEBHOOK_ALLOWED_DOMAINS` to a comma-separated list of domains, such as
    `hooks.example.com` (subdomains match). Otherwise `snare arm` plants
    canaries but warns that registration failed, and they will not alert.
@@ -140,7 +140,7 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    The token is sent only with the enrollment request and is not saved. Keep
    it: you need it for each new machine, for `snare init --force`, and when
    `snare repair` re-enrolls a device. Enrollment is
-   limited to 3 devices per minute from one address.
+   limited to 3 requests per minute from one address.
 
 [Receiver activation](receiver-activation.md) explains the storage limits and
 [abuse controls](cloudflare-abuse-controls.md) explains enrollment modes and
@@ -161,6 +161,7 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
    ```sh
    export SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
    export SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
+   echo "$SNARE_DASHBOARD_TOKEN $SNARE_ENROLLMENT_TOKEN"   # store both
    sudo install -d -o "$USER" -m 700 /var/lib/snare
    ```
 
@@ -168,12 +169,14 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
 
    a. **Built-in TLS, one host.** Serve gets a Let's Encrypt certificate for
       the host. It listens on ports 443 and 80 (`--port` is ignored), so both
-      must be reachable from the internet and serve needs root or
-      `CAP_NET_BIND_SERVICE`. Certificates are cached in
-      `~/.snare/serve/certs` of the user running it. Planted files will
-      contain this host, and a browser visit to it shows the login page.
+      must be reachable from the internet. Grant the binary permission to
+      bind them rather than running it with `sudo`, which drops the exported
+      tokens. Certificates are cached in `~/.snare/serve/certs` of the user
+      running it. Planted files will contain this host, and a browser visit
+      to it shows the login page.
 
       ```sh
+      sudo setcap cap_net_bind_service=+ep "$(command -v snare)"
       snare serve --tls-domain edge.example.com --db /var/lib/snare/snare.db
       ```
 
@@ -197,6 +200,9 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
         reverse_proxy 127.0.0.1:8080
       }
       ```
+
+      The ops host serves the dashboard login, so limit it to your own
+      network or VPN where you can.
 
 3. Enroll each machine. With no `SNARE_API_BASE`, the API is the callback host
    without `/c`, which fits option 2a. For option 2b, set it:
@@ -234,7 +240,7 @@ machine a new device ID.
 
 `snare scan` reports leftover canary URLs on any host whose callback base ends
 in `/c`, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
-`~/.npmrc`, `~/.pip` and `~/.env*`. Check git by hand with
+`~/.npmrc`, `~/.pip`, `~/.env`, `~/.env.local` and `~/.env.production`. Check git by hand with
 `grep -n '/c/' ~/.gitconfig`. If scan suggests `snare disarm --purge && snare arm`,
 set the environment variables again before `arm`, or the machine enrolls with
 the hosted receiver.
@@ -250,7 +256,7 @@ pass `--label` to `snare arm`.
 
 | Variable | Effect at `snare init` and first `snare arm` |
 |---|---|
-| `SNARE_CALLBACK_BASE` | Callback base written into canaries, in the form `http(s)://host[:port][/path]/c`, with no user, query or fragment. Receivers only answer under `/c/`. Unset, the hosted receiver assigns one. |
+| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. It should end in `/c`, because receivers only answer under `/c/`. Unset, the hosted receiver assigns one. |
 | `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 

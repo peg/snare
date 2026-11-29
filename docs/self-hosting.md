@@ -38,14 +38,19 @@ Important settings:
 | `SNARE_TLS_DOMAIN` / `--tls-domain` | Built-in Let's Encrypt TLS. It listens on 443 and 80 and ignores `--port`, so it needs root or `CAP_NET_BIND_SERVICE` and does not work with the Compose port mapping. Use a reverse proxy with Compose. |
 | `--trusted-proxy` | Comma-separated CIDRs trusted to supply `X-Forwarded-For` or `X-Real-IP`. |
 
+Except for the two tokens, these variables are read by Compose and passed to `snare serve` as flags. Docker-published ports bypass most host firewalls, so when a reverse proxy sits in front, change the mapping in `docker-compose.yml` to `127.0.0.1:${SNARE_PORT:-8080}:8080`.
+
 `snare serve --help` prints the complete flag reference.
 
 ## Option B: run the server directly
 
+Generate both tokens once and store them; clients need the enrollment token later.
+
 ```sh
-SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
-SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
-  snare serve \
+export SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
+export SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
+echo "$SNARE_DASHBOARD_TOKEN $SNARE_ENROLLMENT_TOKEN"
+snare serve \
     --port 8080 \
     --db /var/lib/snare/snare.db \
     --webhook-url https://example.com/snare-webhook
@@ -56,9 +61,7 @@ Serve creates the database directory if it can. As a non-root user, create it fi
 For a reverse-proxy deployment, run Snare on a local port and expose only the proxy. Serve listens on all interfaces, so firewall that port from the internet:
 
 ```sh
-SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
-SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
-  snare serve \
+snare serve \
     --port 8080 \
     --db /var/lib/snare/snare.db \
     --trusted-proxy 10.0.0.0/8,127.0.0.1/32
@@ -88,10 +91,11 @@ If the proxy terminates TLS and forwards traffic to Snare over HTTP, set `--trus
 
 ## Pointing clients at the self-hosted callback base
 
-Enroll and arm each new client by providing the callback base and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `~/.snare/config.json`.
+Enroll and arm each new client by providing the receiver addresses and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `~/.snare/config.json`. Leave out `SNARE_API_BASE` only when one host serves both the API and callbacks.
 
 ```sh
 SNARE_CALLBACK_BASE=https://edge.example.com/c \
+SNARE_API_BASE=https://ops.example.com \
 SNARE_ENROLLMENT_TOKEN="$SNARE_ENROLLMENT_TOKEN" \
   snare arm --webhook https://example.com/snare-webhook
 snare doctor --test
@@ -102,6 +106,7 @@ Existing enrolled clients do not need the enrollment token for ordinary registra
 ```sh
 snare disarm
 SNARE_CALLBACK_BASE=https://edge.example.com/c \
+SNARE_API_BASE=https://ops.example.com \
 SNARE_ENROLLMENT_TOKEN="$SNARE_ENROLLMENT_TOKEN" \
   snare init --force --webhook https://example.com/snare-webhook
 snare arm
