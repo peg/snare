@@ -24,11 +24,12 @@ cmd/snare/main.go          entrypoint, passes version string
 internal/cli/cli.go        command routing, flag parsing, arm/disarm/rotate
 internal/bait/bait.go      template rendering, file plant/remove
 internal/manifest/         manifest.json CRUD, atomic writes
-internal/config/           ~/.snare/config.json init/load/save, device registration
+internal/config/           config.json init/load/save, device registration
+internal/state/            locates the state folder
 internal/token/            crypto/rand key generation per canary type
 ```
 
-**Local state** (all under `~/.snare/`, mode 0700):
+**Local state** (a folder under the user config directory, mode 0700; `snare config` prints it). Each install picks a bland name at first `snare arm` or `snare init`, or uses `--state-dir` or `SNARE_HOME`. No pointer file is kept: snare finds the folder by scanning the config directory for a private folder holding its `config.json` and `manifest.json`. An older `~/.snare` is moved there on first run:
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
 - `manifest.json` — active canaries: path, mode, content hash, callback URL, timestamps (0600)
 
@@ -208,9 +209,9 @@ Teardown only touches bytes that snare wrote. Real credentials in the same file 
 snare rotate
 ```
 
-Generates a new 256-bit device secret, saves to `~/.snare/config.json`, and re-registers all active tokens with the new secret. If a local webhook is configured, tokens are re-registered immediately. If using the global CF fallback, re-registration is automatic on the next `snare arm` cycle.
+Generates a new 256-bit device secret, saves to `config.json`, and re-registers all active tokens with the new secret. If a local webhook is configured, tokens are re-registered immediately. If using the global CF fallback, re-registration is automatic on the next `snare arm` cycle.
 
-If the device secret is compromised (e.g., `~/.snare/config.json` was read by an attacker), run `snare rotate` immediately. The old secret becomes invalid.
+If the device secret is compromised (e.g., `config.json` was read by an attacker), run `snare rotate` immediately. The old secret becomes invalid.
 
 ---
 
@@ -255,7 +256,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Known Limitations
 
-1. **Manifest is an attacker cheat sheet** — `~/.snare/manifest.json` (0600) lists every canary path and token ID. An attacker who reads this file knows which credentials are bait. Mitigation: protect `~/.snare/` with file integrity monitoring.
+1. **Manifest is an attacker cheat sheet** — `manifest.json` (0600) lists every canary path and token ID. An attacker who reads this file knows which credentials are bait. Mitigation: protect the state folder with file integrity monitoring.
 
 2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
 
@@ -280,7 +281,7 @@ Configure a custom callback base:
 snare arm --webhook https://your-webhook.example.com
 ```
 
-> **Note:** The `callback_base` in `~/.snare/config.json` defaults to `https://snare.sh/c`. To use a custom worker, edit `callback_base` directly after `snare init`. Custom callback domains void the managed privacy guarantee — your deployment controls what gets logged.
+> **Note:** The `callback_base` in `config.json` defaults to `https://snare.sh/c`. To use a custom worker, edit `callback_base` directly after `snare init`. Custom callback domains void the managed privacy guarantee — your deployment controls what gets logged.
 
 Set `WEBHOOK_URLS` as a Cloudflare Worker secret for alert delivery, and optionally `WEBHOOK_SIGNING_SECRET` for `X-Snare-Signature` verification.
 

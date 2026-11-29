@@ -15,6 +15,7 @@ func tempManifest(t *testing.T) (*manifest.Manifest, string) {
 	dir := t.TempDir()
 	// Override home dir for this test
 	t.Setenv("HOME", dir)
+	t.Setenv("SNARE_HOME", filepath.Join(dir, "state"))
 	m, err := manifest.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -174,7 +175,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 
 	// Verify manifest file exists with correct permissions
-	manifestPath := filepath.Join(dir, ".snare", "manifest.json")
+	manifestPath := filepath.Join(dir, "state", "manifest.json")
 	info, err := os.Stat(manifestPath)
 	if err != nil {
 		t.Fatalf("manifest file not found: %v", err)
@@ -189,7 +190,7 @@ func TestAtomicWrite(t *testing.T) {
 	m.Add(sampleCanary("atomic-test"))
 
 	// No .tmp file should remain after Save
-	tmpPath := filepath.Join(dir, ".snare", "manifest.json.tmp")
+	tmpPath := filepath.Join(dir, "state", "manifest.json.tmp")
 	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
 		t.Error("manifest.json.tmp still exists after atomic save")
 	}

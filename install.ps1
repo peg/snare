@@ -63,5 +63,7 @@
   Write-Host "Get started:"
   Write-Host "  snare arm"
   Write-Host ""
+  Write-Host "snare arm lets you choose the folder where its local state is kept."
+  Write-Host ""
   Write-Host "Docs: https://snare.sh"
 }

@@ -275,6 +275,7 @@ creds.refresh(Request())
 func localOnlyEnv(home string) map[string]string {
 	return map[string]string{
 		"HOME":         home,
+		"SNARE_HOME":   filepath.Join(home, "state"),
 		"USERPROFILE":  home,
 		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
 		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
@@ -291,7 +292,7 @@ func localOnlyEnv(home string) map[string]string {
 
 func loadManifestForHome(t *testing.T, home string) manifest.Manifest {
 	t.Helper()
-	path := filepath.Join(home, ".snare", "manifest.json")
+	path := filepath.Join(home, "state", "manifest.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile manifest: %v", err)

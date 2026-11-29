@@ -19,8 +19,9 @@ No external dependencies required. The CLI is a single static binary.
 cmd/snare/          entrypoint
 internal/cli/       command routing and UX
 internal/bait/      canary templates and plant/remove logic
-internal/manifest/  ~/.snare/manifest.json management
-internal/config/    ~/.snare/config.json management
+internal/manifest/  manifest.json management
+internal/config/    config.json management
+internal/state/     state folder location
 internal/token/     credential token generation (crypto/rand)
 internal/serve/     self-hosted callback server (snare serve)
 worker/             Cloudflare Worker (snare.sh backend)

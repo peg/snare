@@ -88,7 +88,7 @@ func runSnare(t *testing.T, homeDir string, args ...string) (stdout, stderr stri
 	t.Helper()
 	bin := snareBinary(t)
 	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), "HOME="+homeDir, "USERPROFILE="+homeDir, "APPDATA="+filepath.Join(homeDir, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(homeDir, "AppData", "Local"))
+	cmd.Env = append(os.Environ(), "HOME="+homeDir, "SNARE_HOME="+filepath.Join(homeDir, "state"), "USERPROFILE="+homeDir, "APPDATA="+filepath.Join(homeDir, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(homeDir, "AppData", "Local"))
 
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
@@ -126,7 +126,7 @@ func TestCmdArmHelp(t *testing.T) {
 	}
 
 	// Verify no config was written
-	configPath := filepath.Join(home, ".snare", "config.json")
+	configPath := filepath.Join(home, "state", "config.json")
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Errorf("arm --help: should not have created config at %s", configPath)
 	}
@@ -177,7 +177,7 @@ func TestCmdConfigShow(t *testing.T) {
 	home := t.TempDir()
 
 	// Write a minimal config manually (avoids network call to snare.sh)
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -213,6 +213,49 @@ func TestCmdConfigShow(t *testing.T) {
 	if strings.Contains(stdout, "hooks.example.com") || strings.Contains(stdout, "https://hooks.example.com/test") {
 		t.Errorf("config: should not print webhook URLs, got:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "State folder:  "+snareDir) {
+		t.Errorf("config: expected state folder in output, got:\n%s", stdout)
+	}
+}
+
+func defaultStateEnv(home string) map[string]string {
+	return map[string]string{"SNARE_HOME": "", "XDG_CONFIG_HOME": filepath.Join(home, ".config")}
+}
+
+func TestReadOnlyCommandsCreateNoState(t *testing.T) {
+	home := t.TempDir()
+	for _, args := range [][]string{{"status"}, {"scan"}, {"config"}, {"disarm"}, {"disarm", "--purge", "--dry-run"}} {
+		runSnareWithEnv(t, home, defaultStateEnv(home), args...)
+	}
+	if entries, _ := os.ReadDir(home); len(entries) != 0 {
+		t.Fatalf("read-only commands wrote to HOME: %v", entries)
+	}
+}
+
+func TestLegacyStateMigratesAndPurgeRemovesIt(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".snare")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "config.json"), []byte(`{"device_id":"dev-1","callback_base":"https://snare.sh/c"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := defaultStateEnv(home)
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "status")
+	if code != 0 || !strings.Contains(stderr, "moved state from "+legacy) || !strings.Contains(stdout, "State folder: "+filepath.Join(home, ".config")) {
+		t.Fatalf("status: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy state still present: %v", err)
+	}
+	stdout, stderr, code = runSnareWithEnv(t, home, env, "disarm", "--purge")
+	if code != 0 {
+		t.Fatalf("disarm --purge: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(home, ".config")); len(entries) != 0 {
+		t.Fatalf("purge left state behind: %v\n%s", entries, stdout)
+	}
 }
 
 // TestCmdStatusExplainsPrecisionNeverFired verifies the first-run status view
@@ -231,7 +274,7 @@ func TestCmdStatusExplainsPrecisionNeverFired(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -318,7 +361,7 @@ func TestCmdStatusDoesNotCallUnavailableEventsNeverFired(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -367,7 +410,7 @@ func TestCmdStatusDoesNotCallUnavailableEventsNeverFired(t *testing.T) {
 
 func TestCmdTeardownTypeFilterDryRun(t *testing.T) {
 	home := t.TempDir()
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -586,7 +629,7 @@ func TestDefaultArmOutput(t *testing.T) {
 	home := t.TempDir()
 
 	// Pre-initialize config to avoid interactive prompts
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -631,7 +674,7 @@ func TestDefaultArmOutput(t *testing.T) {
 func TestAllFlagOutput(t *testing.T) {
 	home := t.TempDir()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -687,7 +730,7 @@ func TestAllFlagOutput(t *testing.T) {
 
 func TestRetiredCanaryCannotBePlanted(t *testing.T) {
 	home := t.TempDir()
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -723,6 +766,7 @@ func TestManifestIsolation(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("SNARE_HOME", filepath.Join(home, "state"))
 
 	// Sanity check: temp dir must differ from real home
 	if home == realHome {
@@ -741,16 +785,7 @@ func TestManifestIsolation(t *testing.T) {
 		t.Error("fresh temp home should have no active canaries")
 	}
 
-	// Verify snare dir was created inside temp home, not real home
-	snareDir := filepath.Join(home, ".snare")
-	if _, err := os.Stat(snareDir); os.IsNotExist(err) {
-		// snare dir not created yet — that's fine, Load() is lazy
-		return
-	}
-	// If .snare was created, it should be under temp home
-	if _, err := os.Stat(filepath.Join(realHome, ".snare", "manifest.json")); err == nil {
-		// Real manifest exists — check we didn't write a new one there during this test
-		// (the temp dir test can't easily distinguish, so just verify temp home is isolated)
-		_ = err
+	if _, err := os.Stat(filepath.Join(home, "state")); !os.IsNotExist(err) {
+		t.Errorf("manifest.Load created the state dir: %v", err)
 	}
 }

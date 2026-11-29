@@ -202,5 +202,5 @@ not a search for that pattern.
 | `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent once to `POST /api/devices` on receivers with invite enrollment. Never saved. |
 
-Both bases are stored in `~/.snare/config.json` and used until you run
+Both bases are stored in `config.json` in the state folder (`snare config` prints it) and used until you run
 `snare init --force`.

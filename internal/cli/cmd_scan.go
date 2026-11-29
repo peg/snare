@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 // ScanStatus represents the result for a single canary check.
@@ -119,6 +120,7 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		}
 	}
 
+	stateDir, _ := state.Dir()
 	var orphans []OrphanResult
 
 	for _, scanPath := range scanDirs {
@@ -133,6 +135,9 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		if info.IsDir() {
 			// Walk directory
 			err := filepath.WalkDir(scanPath, func(path string, d os.DirEntry, err error) error {
+				if err == nil && d.IsDir() && stateDir != "" && path == stateDir {
+					return filepath.SkipDir
+				}
 				if err != nil || d.IsDir() {
 					return nil
 				}

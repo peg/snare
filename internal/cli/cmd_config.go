@@ -6,6 +6,7 @@ import (
 
 	"github.com/peg/snare/internal/config"
 	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 // cmdConfig shows or updates configuration.
@@ -22,7 +23,9 @@ func cmdConfig(args []string) {
 		fmt.Printf("  Callback base: %s\n", cfg.CallbackBase)
 		fmt.Printf("  API base:      %s\n", cfg.APIBase())
 		fmt.Printf("  Webhook:       %s\n", webhookSummary(cfg.WebhookURL))
-		fmt.Printf("  Config file:   ~/.snare/config.json\n")
+		if dir, err := state.Dir(); err == nil {
+			fmt.Printf("  State folder:  %s\n", dir)
+		}
 		fmt.Println()
 		return
 	}
@@ -61,4 +64,10 @@ func cmdConfig(args []string) {
 
 	fmt.Fprintf(os.Stderr, "unknown config subcommand\n\nUsage:\n  snare config\n  snare config set webhook <url>\n")
 	os.Exit(1)
+}
+
+func printStateDir() {
+	if dir, err := state.Dir(); err == nil && dir != "" {
+		fmt.Printf("  State folder: %s\n", dir)
+	}
 }

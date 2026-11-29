@@ -34,7 +34,7 @@ import { dispatchOutbox, consumeQueue } from "./outbox.js";
  *   with every API call. The worker stores SHA-256(secret) keyed by
  *   device_id on first registration. Subsequent calls validate against
  *   the stored hash. Token IDs may leak (screenshots, accidental commits)
- *   but the device secret stays in ~/.snare/config.json (0600).
+ *   but the device secret stays in the local config.json (0600).
  *
  * Routes:
  *   GET/POST /c/{token}[/*]  — canary callback (metadata-only capture)

@@ -1,4 +1,4 @@
-// Package config manages the snare device configuration at ~/.snare/config.json.
+// Package config manages the snare device configuration (config.json in the state directory).
 package config
 
 import (
@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"github.com/peg/snare/internal/bait"
+	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -35,10 +39,10 @@ type Config struct {
 	WebhookURL   string `json:"webhook_url,omitempty"`   // optional local override
 }
 
-// Load reads ~/.snare/config.json. Returns (nil, nil) if not initialized.
+// Load reads config.json. Returns (nil, nil) if not initialized.
 func Load() (*Config, error) {
-	path, err := configPath()
-	if err != nil {
+	path, err := configPath(false)
+	if err != nil || path == "" {
 		return nil, err
 	}
 
@@ -91,12 +95,12 @@ func (c *Config) RotateURL() string {
 // Init creates a new device config with a fresh device ID.
 // Errors if config already exists (use --force to overwrite).
 func Init(callbackBase, webhookURL string, force bool) (*Config, error) {
-	path, err := configPath()
+	path, err := configPath(false)
 	if err != nil {
 		return nil, err
 	}
 
-	if !force {
+	if !force && path != "" {
 		if _, err := os.Stat(path); err == nil {
 			return nil, fmt.Errorf("already initialized — run `snare status` or use --force to reinitialize")
 		}
@@ -140,15 +144,11 @@ func Init(callbackBase, webhookURL string, force bool) (*Config, error) {
 	return c, nil
 }
 
-// Save writes config to ~/.snare/config.json atomically.
+// Save writes config.json atomically.
 func (c *Config) Save() error {
-	path, err := configPath()
+	path, err := configPath(true)
 	if err != nil {
 		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("creating ~/.snare: %w", err)
 	}
 
 	data, err := json.MarshalIndent(c, "", "  ")
@@ -160,7 +160,22 @@ func (c *Config) Save() error {
 	if err := os.WriteFile(tmp, data, 0600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return ensureManifest(filepath.Dir(path))
+}
+
+// ensureManifest completes the files that let snare find its state folder.
+func ensureManifest(dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	m, err := manifest.Load()
+	if err != nil {
+		return err
+	}
+	return m.Save()
 }
 
 // CallbackURL returns the full callback URL for a given token ID.
@@ -297,10 +312,14 @@ func enrollOnce(apiBase, deviceSecret string) (id, callbackBase string, retry bo
 	return result.DeviceID, result.CallbackBase, false, nil
 }
 
-func configPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func configPath(create bool) (string, error) {
+	resolve := state.Dir
+	if create {
+		resolve = state.Ensure
+	}
+	dir, err := resolve()
+	if err != nil || dir == "" {
 		return "", err
 	}
-	return filepath.Join(home, ".snare", configFile), nil
+	return filepath.Join(dir, configFile), nil
 }

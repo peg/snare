@@ -216,6 +216,7 @@ Flags:
   --all              plant all canary types including dotenv-based ones
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
+  --state-dir <path> folder for local state on first arm (default: ask, or a random bland name)
   --help             show this help
 
 Examples:
@@ -266,6 +267,7 @@ Naming tip:
 			fmt.Printf("  ✓ already initialized (device: %s)\n", cfg.DeviceID)
 		}
 	} else if cfg == nil {
+		prepareStateDir(args)
 		// First time — need webhook URL
 		if webhookURL == "" {
 			// Try interactive init

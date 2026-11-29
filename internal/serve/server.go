@@ -12,7 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -36,11 +36,7 @@ type Config struct {
 
 // DefaultConfig returns sensible defaults.
 func DefaultConfig() Config {
-	home, _ := os.UserHomeDir()
-	return Config{
-		Port:   8080,
-		DBPath: home + "/.snare/serve/snare.db",
-	}
+	return Config{Port: 8080}
 }
 
 // Server is the snare self-hosted server.
@@ -315,7 +311,7 @@ func (s *Server) serveTLS(ctx context.Context, h http.Handler) error {
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(s.cfg.TLSDomain),
-		Cache:      autocert.DirCache(os.ExpandEnv("$HOME/.snare/serve/certs")),
+		Cache:      autocert.DirCache(filepath.Join(filepath.Dir(s.cfg.DBPath), "certs")),
 	}
 
 	srv := &http.Server{
