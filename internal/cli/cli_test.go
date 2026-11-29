@@ -229,6 +229,23 @@ func configRoot(home string) string {
 	return filepath.Join(home, ".config")
 }
 
+func TestConfigReportsStateErrors(t *testing.T) {
+	home := t.TempDir()
+	busy := filepath.Join(home, "busy")
+	if err := os.MkdirAll(busy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(busy, "notes.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"config", "doctor"} {
+		stdout, stderr, code := runSnareWithEnv(t, home, map[string]string{"SNARE_HOME": busy}, cmd)
+		if code == 0 || !strings.Contains(stdout+stderr, "not a snare state folder") {
+			t.Errorf("%s: exit %d, want the state error\n%s%s", cmd, code, stdout, stderr)
+		}
+	}
+}
+
 func TestReadOnlyCommandsCreateNoState(t *testing.T) {
 	home := t.TempDir()
 	for _, args := range [][]string{{"status"}, {"scan"}, {"config"}, {"disarm"}, {"disarm", "--purge", "--dry-run"}} {

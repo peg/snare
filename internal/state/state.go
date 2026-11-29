@@ -39,6 +39,8 @@ func Root() (string, error) {
 		if d := os.Getenv("LOCALAPPDATA"); d != "" {
 			return d, nil
 		}
+		home, err := os.UserHomeDir()
+		return filepath.Join(home, "AppData", "Local"), err
 	}
 	return os.UserConfigDir()
 }
@@ -51,11 +53,12 @@ func Ensure() (string, error) { return resolve(true) }
 
 func resolve(create bool) (string, error) {
 	if d := os.Getenv("SNARE_HOME"); d != "" {
-		if err := check(d); err != nil {
-			return "", fmt.Errorf("SNARE_HOME: %w", err)
+		err := check(d, false)
+		if err == nil && create {
+			err = makeDir(d)
 		}
-		if create {
-			return d, makeDir(d)
+		if err != nil {
+			return "", fmt.Errorf("SNARE_HOME: %w", err)
 		}
 		return d, nil
 	}
@@ -74,9 +77,6 @@ func resolve(create bool) (string, error) {
 		}
 		return d, nil
 	}
-	if d, err := find(root); d != "" || err != nil {
-		return d, err
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -85,11 +85,19 @@ func resolve(create bool) (string, error) {
 	if err := private(legacy); err != nil {
 		return "", err
 	}
-	if fi, err := os.Lstat(legacy); err == nil && fi.IsDir() {
-		if hasConfig(legacy) && !signed(legacy) {
-			// An old config gains its device secret on the next load; move it after.
-			return legacy, nil
-		}
+	d, err := find(root)
+	switch {
+	case err != nil:
+		return "", err
+	case d != "" && hasConfig(legacy):
+		return "", several([]string{d, legacy})
+	case d != "":
+		return d, nil
+	case hasConfig(legacy) && !signed(legacy):
+		// An old config gains its device secret on the next load; move it after.
+		return legacy, nil
+	}
+	if hasConfig(legacy) {
 		d, err := migrate(root, legacy)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "snare: could not move %s: %v; still using it\n", legacy, err)
@@ -102,7 +110,7 @@ func resolve(create bool) (string, error) {
 	if !create {
 		return "", nil
 	}
-	d, err := reserve(root)
+	d, err = reserve(root)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +145,7 @@ func Select(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := check(d); err != nil {
+	if err := check(d, true); err != nil {
 		return "", err
 	}
 	root, err := Root()
@@ -173,7 +181,7 @@ func find(root string) (string, error) {
 		}
 		err := private(d)
 		if err == nil && !signed(d) {
-			err = fmt.Errorf("%s holds an old snare config without a device secret; run SNARE_HOME=%s snare config once to upgrade it", d, d)
+			err = fmt.Errorf("%s holds an old snare config without a device secret; set SNARE_HOME to %s and run snare config once to upgrade it", d, d)
 		}
 		if err == nil {
 			found = append(found, d)
@@ -187,7 +195,11 @@ func find(root string) (string, error) {
 	case 1:
 		return found[0], nil
 	}
-	return "", fmt.Errorf("several snare state folders found (%s); set SNARE_HOME to the one to keep and remove the others", strings.Join(found, ", "))
+	return "", several(found)
+}
+
+func several(dirs []string) error {
+	return fmt.Errorf("several snare state folders found (%s); set SNARE_HOME to the one to keep and remove the others", strings.Join(dirs, ", "))
 }
 
 func suggested(n string) bool {
@@ -273,9 +285,9 @@ func onlyOurs(d string) bool {
 }
 
 // check refuses an explicit state path that is a symlink, belongs to someone
-// else, is not private, or holds files that are not snare's. An empty folder
-// of this user is made private.
-func check(d string) error {
+// else, is not private, or holds files that are not snare's. With fix, an
+// empty folder of this user is made private.
+func check(d string, fix bool) error {
 	fi, err := os.Lstat(d)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -298,12 +310,15 @@ func check(d string) error {
 	if entries, err := os.ReadDir(d); err != nil || len(entries) > 0 {
 		return fmt.Errorf("%s is mode %o; run chmod 700 %s", d, fi.Mode().Perm(), d)
 	}
+	if !fix {
+		return nil
+	}
 	return os.Chmod(d, 0700)
 }
 
 func makeDir(d string) error {
 	if _, err := os.Lstat(d); err == nil {
-		return nil
+		return check(d, true)
 	}
 	if err := os.MkdirAll(filepath.Dir(d), 0700); err != nil {
 		return err
@@ -311,7 +326,7 @@ func makeDir(d string) error {
 	if err := os.Mkdir(d, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return check(d)
+	return check(d, true)
 }
 
 // candidates lists the names in random order, then suffixed fallbacks.

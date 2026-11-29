@@ -148,7 +148,11 @@ Flags:
 
 	cfg, err := config.Load()
 	if err != nil || cfg == nil {
-		check("Config", "fail", "config missing — run `snare arm`")
+		detail := "config missing — run `snare arm`"
+		if err != nil {
+			detail = err.Error()
+		}
+		check("Config", "fail", detail)
 		fmt.Println()
 		fmt.Printf("  %d passed, %d warned, %d failed\n\n", pass, warn, fail)
 		os.Exit(1)

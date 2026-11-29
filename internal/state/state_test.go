@@ -156,15 +156,10 @@ func TestResolutionOrder(t *testing.T) {
 	write(t, filepath.Join(root, Names[0], "config.json"), `{"theme":"dark"}`)
 	ours := filepath.Join(root, Names[len(Names)-1])
 	writeConfig(t, ours)
-	legacy := filepath.Join(home, ".snare")
-	writeConfig(t, legacy)
-
 	if d, err := Dir(); err != nil || d != ours {
 		t.Fatalf("Dir() = %s, %v; want %s", d, err, ours)
 	}
-	if _, err := os.Stat(legacy); err != nil {
-		t.Fatalf("legacy dir touched while a candidate exists: %v", err)
-	}
+	writeConfig(t, filepath.Join(home, ".snare"))
 	t.Setenv("SNARE_HOME", filepath.Join(home, "custom"))
 	if d, _ := Dir(); d != filepath.Join(home, "custom") {
 		t.Fatalf("Dir() = %s, want SNARE_HOME", d)
@@ -457,4 +452,68 @@ func TestWriteFileIgnoresPlantedTemp(t *testing.T) {
 		t.Fatalf("WriteFile followed a planted symlink: %q", data)
 	}
 	perm(t, path, 0600)
+}
+
+func TestFolderAndLegacyRefused(t *testing.T) {
+	home, root := setup(t)
+	planted := filepath.Join(root, "aaa")
+	writeConfig(t, planted)
+	legacy := filepath.Join(home, ".snare")
+	writeConfig(t, legacy)
+	if _, err := Dir(); err == nil || !strings.Contains(err.Error(), planted) || !strings.Contains(err.Error(), legacy) {
+		t.Fatalf("Dir() error = %v, want both folders listed", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyWithoutConfigLeftAlone(t *testing.T) {
+	home, root := setup(t)
+	legacy := filepath.Join(home, ".snare")
+	write(t, filepath.Join(legacy, "backups", "b"), "orig")
+	if d, err := Dir(); err != nil || d != "" {
+		t.Fatalf("Dir() = %s, %v; want none", d, err)
+	}
+	d, err := Ensure()
+	if err != nil || filepath.Dir(d) != root {
+		t.Fatalf("Ensure() = %s, %v", d, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(legacy, "backups", "b")); string(data) != "orig" {
+		t.Fatal("legacy backups moved")
+	}
+}
+
+func TestReadOnlyLeavesSnareHomeMode(t *testing.T) {
+	unixOnly(t)
+	home, _ := setup(t)
+	d := filepath.Join(home, "shared")
+	if err := os.Mkdir(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SNARE_HOME", d)
+	if got, err := Dir(); err != nil || got != d {
+		t.Fatalf("Dir() = %s, %v", got, err)
+	}
+	perm(t, d, 0777)
+	if _, err := Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	perm(t, d, 0700)
+}
+
+func TestEnsureRechecksChosenFolder(t *testing.T) {
+	home, _ := setup(t)
+	d := filepath.Join(home, "picked")
+	if _, err := Select(d); err != nil {
+		t.Fatal(err)
+	}
+	foreign(t, d)
+	if _, err := Ensure(); err == nil {
+		t.Fatal("Ensure wrote into a folder that became foreign")
+	}
+	untouched(t, d)
 }

@@ -13,19 +13,14 @@ import (
 func cmdConfig(args []string) {
 	if len(args) == 0 {
 		// Show current config
-		cfg, err := config.Load()
-		if err != nil || cfg == nil {
-			fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
-			os.Exit(1)
-		}
+		cfg := loadConfigOrExit()
 		fmt.Println()
 		fmt.Printf("  Device ID:     %s\n", cfg.DeviceID)
 		fmt.Printf("  Callback base: %s\n", cfg.CallbackBase)
 		fmt.Printf("  API base:      %s\n", cfg.APIBase())
 		fmt.Printf("  Webhook:       %s\n", webhookSummary(cfg.WebhookURL))
-		if dir, err := state.Dir(); err == nil {
-			fmt.Printf("  State folder:  %s\n", dir)
-		}
+		dir, _ := state.Dir()
+		fmt.Printf("  State folder:  %s\n", dir)
 		fmt.Println()
 		return
 	}
@@ -33,11 +28,7 @@ func cmdConfig(args []string) {
 	// snare config set webhook <url>
 	if len(args) >= 3 && args[0] == "set" && args[1] == "webhook" {
 		url := args[2]
-		cfg, err := config.Load()
-		if err != nil || cfg == nil {
-			fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
-			os.Exit(1)
-		}
+		cfg := loadConfigOrExit()
 		cfg.WebhookURL = url
 		if err := cfg.Save(); err != nil {
 			fatal(fmt.Errorf("failed to save config: %w", err))
@@ -70,4 +61,16 @@ func printStateDir() {
 	if dir, err := state.Dir(); err == nil && dir != "" {
 		fmt.Printf("  State folder: %s\n", dir)
 	}
+}
+
+func loadConfigOrExit() *config.Config {
+	cfg, err := config.Load()
+	if err != nil {
+		fatal(err)
+	}
+	if cfg == nil {
+		fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
+		os.Exit(1)
+	}
+	return cfg
 }
