@@ -62,24 +62,23 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    npx wrangler login
    ```
 
-2. **Create the database.**
+   On a machine without a browser, set `CLOUDFLARE_API_TOKEN` instead.
 
-   ```sh
-   npx wrangler d1 create snare-state
-   ```
-
-   Note the `database_id` it prints.
-
-3. **Write a private config.** Copy the example. Do not commit the copy.
+2. **Write a private config and create the database.** The copy is
+   gitignored; do not commit it. Pass `-c` so Wrangler writes the new
+   database into your copy, not into the tracked `wrangler.jsonc`.
 
    ```sh
    cp wrangler.d1.example.jsonc wrangler.private.jsonc
+   npx wrangler d1 create snare-state --binding SNARE_DB -c wrangler.private.jsonc
    ```
 
-   In `wrangler.private.jsonc`:
+   Wrangler fills in `database_name` and `database_id` in the existing
+   `SNARE_DB` entry of your copy.
 
-   - set `name` to a neutral Worker name, `database_name` to `snare-state` and
-     `database_id` to the ID from step 2;
+3. **Edit `wrangler.private.jsonc`:**
+
+   - set `name` to a neutral Worker name;
    - add both hosts as custom domains, which also creates their DNS records
      and certificates:
 
@@ -91,7 +90,8 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
      ```
 
    - in `vars`, set `"API_HOSTS": "ops.example.com"` so the callback host serves
-     only callbacks, and set `"ENROLLMENT_MODE": "invite"`;
+     only callbacks, set `"ENROLLMENT_MODE": "invite"`, and set
+     `SNARE_ENVIRONMENT` to a name of your choice (it appears in `/health`);
    - give each rate limiter a `namespace_id` that is unused in your account.
 
 4. **Create the tables.**
@@ -104,7 +104,7 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
 
    ```sh
    npx wrangler deploy -c wrangler.private.jsonc
-   curl -fsS https://ops.example.com/health           # JSON status
+   curl -fsS https://ops.example.com/health           # {"status":"ok",...,"enrollment":"invite"}
    curl -s -o /dev/null -w '%{http_code}\n' https://edge.example.com/health   # 404
    ```
 
@@ -118,8 +118,14 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"; echo "$SNARE_ENROLLMENT_TOKEN"
    printf %s "$SNARE_ENROLLMENT_TOKEN" | npx wrangler secret put SNARE_ENROLLMENT_TOKEN -c wrangler.private.jsonc
    npx wrangler secret put WEBHOOK_SIGNING_SECRET -c wrangler.private.jsonc   # optional
-   npx wrangler secret put WEBHOOK_ALLOWED_DOMAINS -c wrangler.private.jsonc  # optional, extra webhook domains
+   npx wrangler secret put WEBHOOK_ALLOWED_DOMAINS -c wrangler.private.jsonc  # see below
    ```
+
+   Webhooks must use `https://`. Discord, Slack, Telegram, Zapier, PagerDuty
+   and Teams work as is. For any other destination, set
+   `WEBHOOK_ALLOWED_DOMAINS` to a comma-separated list of domains, such as
+   `hooks.example.com` (subdomains match). Otherwise `snare arm` plants
+   canaries but warns that registration failed, and they will not alert.
 
 7. **Enroll each machine.**
 
@@ -131,7 +137,10 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    snare doctor --test
    ```
 
-   The enrollment token is used once and is not saved.
+   The token is sent only with the enrollment request and is not saved. Keep
+   it: you need it for each new machine, for `snare init --force`, and when
+   `snare repair` re-enrolls a device. Enrollment is
+   limited to 3 devices per minute from one address.
 
 [Receiver activation](receiver-activation.md) explains the storage limits and
 [abuse controls](cloudflare-abuse-controls.md) explains enrollment modes and
@@ -139,32 +148,70 @@ rate limits.
 
 ## Option B: `snare serve` on your own server
 
-`snare serve` is one process with SQLite storage. It serves the API and
-callbacks on the same host, so give it a host you are happy to see in planted
-files.
+`snare serve` is one process with SQLite storage. On its own it serves the
+dashboard, `/health`, the API and callbacks on one host, and its login page
+names Snare. To keep that out of planted files, put a reverse proxy in front
+(step 2b).
 
-1. Point a DNS record such as `edge.example.com` at your server.
-2. Start the server with built-in TLS, or behind your own reverse proxy as
-   described in [Self-hosting](self-hosting.md):
+1. Point DNS records such as `edge.example.com` (callbacks) and
+   `ops.example.com` (API) at your server.
+2. Generate and save both tokens. The dashboard token protects the dashboard,
+   and the enrollment token admits new machines.
 
    ```sh
-   SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
-   SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
-     snare serve --tls-domain edge.example.com --db /var/lib/snare/snare.db
+   export SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
+   export SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
+   sudo install -d -o "$USER" -m 700 /var/lib/snare
    ```
 
-   Save both tokens. The dashboard token protects the dashboard, and the
-   enrollment token admits new machines.
+   Then choose one:
+
+   a. **Built-in TLS, one host.** Serve gets a Let's Encrypt certificate for
+      the host. It listens on ports 443 and 80 (`--port` is ignored), so both
+      must be reachable from the internet and serve needs root or
+      `CAP_NET_BIND_SERVICE`. Certificates are cached in
+      `~/.snare/serve/certs` of the user running it. Planted files will
+      contain this host, and a browser visit to it shows the login page.
+
+      ```sh
+      snare serve --tls-domain edge.example.com --db /var/lib/snare/snare.db
+      ```
+
+   b. **Reverse proxy, two hosts (recommended).** Run serve on a local port,
+      firewall that port from the internet (serve listens on all
+      interfaces), and let the proxy send only `/c/` on the callback host to
+      it. For example, with Caddy:
+
+      ```sh
+      snare serve --port 8080 --db /var/lib/snare/snare.db --trusted-proxy 127.0.0.1/32
+      ```
+
+      ```caddyfile
+      edge.example.com {
+        handle /c/* {
+          reverse_proxy 127.0.0.1:8080
+        }
+        respond 404
+      }
+      ops.example.com {
+        reverse_proxy 127.0.0.1:8080
+      }
+      ```
 
 3. Enroll each machine. With no `SNARE_API_BASE`, the API is the callback host
-   without `/c`.
+   without `/c`, which fits option 2a. For option 2b, set it:
 
    ```sh
    SNARE_CALLBACK_BASE=https://edge.example.com/c \
+   SNARE_API_BASE=https://ops.example.com \
    SNARE_ENROLLMENT_TOKEN=<enrollment token> \
      snare arm --webhook <webhook URL>
    snare doctor --test
    ```
+
+   The webhook can be any public `https://` URL; serve refuses `http://` and
+   private addresses. `snare doctor --test` confirms the receiver recorded a
+   test callback, not that the alert arrived, so check your channel too.
 
 ## Moving existing canaries
 
@@ -185,22 +232,27 @@ To move hosted canaries from `snare.sh/c` to the neutral host, run the same
 commands without any of the environment variables. Re-enrolling gives the
 machine a new device ID.
 
-`snare scan` finds leftover canaries on any host whose callback base ends in
-`/c`, so it still works after a move.
+`snare scan` reports leftover canary URLs on any host whose callback base ends
+in `/c`, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
+`~/.npmrc`, `~/.pip` and `~/.env*`. Check git by hand with
+`grep -n '/c/' ~/.gitconfig`. If scan suggests `snare disarm --purge && snare arm`,
+set the environment variables again before `arm`, or the machine enrolls with
+the hosted receiver.
 
 ## What a custom domain does not hide
 
 Callback URLs still share a shape: `/c/` followed by a label and 32 hex
 characters. A neutral or private host defeats a search for a known host name,
-not a search for that pattern.
+not a search for that pattern. The label is the machine's hostname unless you
+pass `--label` to `snare arm`.
 
 ## Environment variables
 
 | Variable | Effect at `snare init` and first `snare arm` |
 |---|---|
-| `SNARE_CALLBACK_BASE` | Callback base written into canaries. Must be `http(s)://host[/path]`. Unset, the hosted receiver assigns one. |
-| `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. |
-| `SNARE_ENROLLMENT_TOKEN` | Sent once to `POST /api/devices` on receivers with invite enrollment. Never saved. |
+| `SNARE_CALLBACK_BASE` | Callback base written into canaries, in the form `http(s)://host[:port][/path]/c`, with no user, query or fragment. Receivers only answer under `/c/`. Unset, the hosted receiver assigns one. |
+| `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
+| `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 
 Both bases are stored in `~/.snare/config.json` and used until you run
-`snare init --force`.
+`snare init --force` or `snare disarm --purge`.
