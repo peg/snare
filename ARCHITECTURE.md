@@ -31,8 +31,8 @@ internal/token/            crypto/rand key generation per canary type
 
 **Local state** (a folder under the user config directory, `%LOCALAPPDATA%` on Windows, mode 0700; `snare config` prints it). Each install picks a plain name at first `snare arm` or `snare init`, or uses `--state-dir` or `SNARE_HOME`. No pointer file is kept: snare scans the config directory for a folder holding a `config.json` with a device ID and secret. On Unix that folder must be a real directory owned by the user with mode 0700; snare stops with an error if a suggested name or `~/.snare` holds snare state that fails this, or if more than one folder matches. Owner and mode checks are Unix-only. Any command, read-only ones included, moves an older `~/.snare` that holds a config there by rename, keeping `~/.snare` if the rename fails, and stops if both exist; read-only commands never create a new folder:
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
-- `data` — the manifest: each canary's path, mode, exact content and timestamps, sealed with AES-256-GCM (0600). An older plaintext `manifest.json` is folded in and removed on the next run.
-- `data.key` — the 32-byte manifest key, made on first save (0600)
+- `sealed` — the manifest: each canary's path, mode, exact content and timestamps, encrypted with AES-256-GCM (0600). An older plaintext `manifest.json` is folded in on the next run and replaced by a stub that makes older binaries refuse to run.
+- `sealed.key` — the 32-byte manifest key, made on first save (0600)
 - `backups/` — pre-plant copies of files a canary was appended to, removed on teardown
 
 Nothing is stored server-side except event metadata and webhook registrations.
@@ -259,7 +259,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Known Limitations
 
-1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still decrypt it, and the `backups` folder holds pre-plant copies of edited files. Mitigation: protect the state folder with file integrity monitoring.
+1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Mitigation: protect the state folder with file integrity monitoring.
 
 2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
 

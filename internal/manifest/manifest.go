@@ -5,6 +5,7 @@
 package manifest
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -20,13 +21,18 @@ import (
 )
 
 const (
-	dataFile       = "data"
-	keyFile        = "data.key"
+	dataFile       = "sealed"
+	keyFile        = "sealed.key"
 	legacyFile     = "manifest.json"
 	currentVersion = 2
 )
 
-var aad = []byte("snare manifest v1")
+var (
+	aad = []byte("snare manifest")
+	// tombstone replaces a migrated manifest.json so an older binary refuses
+	// to run instead of treating the machine as unarmed.
+	tombstone = []byte(`{"version":3,"canaries":[]}`)
+)
 
 // Mode describes how bait was written to disk.
 type Mode string
@@ -86,11 +92,14 @@ func Load() (*Manifest, error) {
 
 	legacyPath := filepath.Join(dir, legacyFile)
 	plain, err := readFile(legacyPath)
-	if err != nil || plain == nil {
+	if err != nil || plain == nil || bytes.Equal(bytes.TrimSpace(plain), tombstone) {
 		return m, err
 	}
 	var old Manifest
 	if err := decode(plain, &old); err != nil {
+		if sealed != nil {
+			return m, nil
+		}
 		return nil, err
 	}
 	for _, c := range old.Canaries {
@@ -102,8 +111,11 @@ func Load() (*Manifest, error) {
 		m.DeviceID = old.DeviceID
 	}
 	// A failed migration leaves the plaintext in place for the next run.
-	if m.Save() == nil {
-		_ = os.Remove(legacyPath)
+	if m.Save() == nil && state.WriteFile(legacyPath, tombstone) == nil {
+		leftovers, _ := filepath.Glob(legacyPath + ".*.tmp")
+		for _, f := range leftovers {
+			_ = os.Remove(f)
+		}
 	}
 	return m, nil
 }
@@ -163,28 +175,18 @@ func open(dir string, data []byte) ([]byte, error) {
 	return plain, nil
 }
 
-// cipherFor returns AES-256-GCM under the state folder's key. With create, a
-// missing key is made exclusively so concurrent first runs agree on one.
+// cipherFor returns AES-256-GCM under the state folder's key, making the key
+// first when create is set.
 func cipherFor(dir string, create bool) (cipher.AEAD, error) {
 	path := filepath.Join(dir, keyFile)
 	key, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && create {
-		key = make([]byte, 32)
-		if _, err = rand.Read(key); err != nil {
-			return nil, err
-		}
-		var f *os.File
-		if f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			_, err = f.Write(key)
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-		} else if errors.Is(err, os.ErrExist) {
+		if err = newKey(path); err == nil || errors.Is(err, os.ErrExist) {
 			key, err = os.ReadFile(path)
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("manifest key %s is missing; `snare scan` still finds planted canaries", path)
+		return nil, fmt.Errorf("manifest key %s is missing; restore it from a backup, or run `snare scan` to list canaries", path)
 	}
 	if err != nil {
 		return nil, err
@@ -197,6 +199,31 @@ func cipherFor(dir string, create bool) (cipher.AEAD, error) {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
+}
+
+// newKey publishes a synced key by hard link, so the file is complete when it
+// appears and concurrent first runs all keep the one that linked first.
+func newKey(path string) error {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), keyFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Link(f.Name(), path)
 }
 
 // AddPending writes a canary in pending state before bait is written to disk.

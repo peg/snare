@@ -176,7 +176,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Errorf("Content mismatch after reload")
 	}
 
-	for _, name := range []string{"data", "data.key"} {
+	for _, name := range []string{"sealed", "sealed.key"} {
 		info, err := os.Stat(filepath.Join(dir, "state", name))
 		if err != nil {
 			t.Fatalf("%s not found: %v", name, err)
@@ -185,7 +185,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			t.Errorf("%s permissions: want 0600, got %o", name, info.Mode())
 		}
 	}
-	sealed, _ := os.ReadFile(filepath.Join(dir, "state", "data"))
+	sealed, _ := os.ReadFile(filepath.Join(dir, "state", "sealed"))
 	if bytes.Contains(sealed, []byte(c.Path)) || bytes.Contains(sealed, []byte("fake-profile")) {
 		t.Error("manifest is readable on disk")
 	}
@@ -210,8 +210,8 @@ func TestMigratesPlaintextManifest(t *testing.T) {
 	if err != nil || got.FindByID("old-1") == nil || got.FindByID("new-1") == nil {
 		t.Fatalf("Load = %+v, %v; want both canaries", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(state, "manifest.json")); !os.IsNotExist(err) {
-		t.Error("plaintext manifest left on disk")
+	if left, _ := os.ReadFile(filepath.Join(state, "manifest.json")); string(left) != `{"version":3,"canaries":[]}` {
+		t.Errorf("manifest.json = %q, want the tombstone", left)
 	}
 	if again, err := manifest.Load(); err != nil || len(again.Canaries) != 2 {
 		t.Fatalf("reload = %+v, %v", again, err)
@@ -221,7 +221,7 @@ func TestMigratesPlaintextManifest(t *testing.T) {
 func TestLoadRejectsWrongKey(t *testing.T) {
 	m, dir := tempManifest(t)
 	m.Add(sampleCanary("k"))
-	key := filepath.Join(dir, "state", "data.key")
+	key := filepath.Join(dir, "state", "sealed.key")
 	if err := os.WriteFile(key, bytes.Repeat([]byte{1}, 32), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -275,5 +275,23 @@ func TestMultipleActiveCanaries(t *testing.T) {
 
 	if len(m.Active()) != 4 {
 		t.Errorf("expected 4 active after deactivation, got %d", len(m.Active()))
+	}
+}
+
+func TestConcurrentFirstSavesShareOneKey(t *testing.T) {
+	for range 20 {
+		tempManifest(t)
+		errs := make(chan error, 8)
+		for range 8 {
+			go func() { errs <- (&manifest.Manifest{Version: 2}).Save() }()
+		}
+		for range 8 {
+			if err := <-errs; err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		}
+		if _, err := manifest.Load(); err != nil {
+			t.Fatalf("Load: %v", err)
+		}
 	}
 }

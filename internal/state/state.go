@@ -290,7 +290,7 @@ func regular(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-var known = []string{"config.json", "data", "data.key", "manifest.json", "backups", "serve"}
+var known = []string{"config.json", "sealed", "sealed.key", "manifest.json", "backups", "serve"}
 
 // onlyOurs reports whether d holds nothing but snare's files.
 func onlyOurs(d string) bool {

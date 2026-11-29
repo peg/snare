@@ -586,3 +586,21 @@ func TestScanForOrphansSkipsStateDir(t *testing.T) {
 		t.Fatalf("ScanForOrphans = %v, %v; want the state folder skipped", orphans, err)
 	}
 }
+
+func TestScanForOrphansCoversEveryPlantingSpot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("SNARE_HOME", filepath.Join(home, ".config", "termprefs"))
+	url := "https://edge.example.net/c/0123456789abcdef0123456789abcdef"
+	files := []string{".gitconfig", ".pypirc", ".terraformrc"}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(home, f), []byte("x = "+url+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orphans, err := cli.ScanForOrphans(makeManifest(nil))
+	if err != nil || len(orphans) != len(files) {
+		t.Fatalf("ScanForOrphans = %v, %v; want one per file", orphans, err)
+	}
+}

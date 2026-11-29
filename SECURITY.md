@@ -31,7 +31,7 @@ Out of scope:
 
 **What Snare protects against:** Detection of compromised AI agents attempting credential use.
 
-**What Snare does not protect against:** An attacker with local filesystem access who targets snare's state folder. The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still decrypt it, and the `backups` folder holds pre-plant copies of edited files. Protect the state folder with file integrity monitoring if this is a concern.
+**What Snare does not protect against:** An attacker with local filesystem access who targets snare's state folder. The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Protect the state folder with file integrity monitoring if this is a concern.
 
 **Privacy guarantee:** The `/c/{token}` callback endpoint never reads, stores, or forwards request bodies. Only header-derived metadata is stored (IP, user agent, timestamp, ASN). This applies to the managed snare.sh worker. Self-hosted deployments are controlled by the operator.
 
