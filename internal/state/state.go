@@ -88,13 +88,13 @@ func resolve(create bool) (string, error) {
 	d, err := find(root)
 	// XDG_CONFIG_HOME often differs between a login shell and sudo, cron or
 	// Ansible; look in the default too so neither side starts a second device.
-	if alt := filepath.Join(home, ".config"); err == nil && runtime.GOOS != "windows" && runtime.GOOS != "darwin" && alt != root {
+	if alt := filepath.Join(home, ".config"); err == nil && runtime.GOOS != "windows" && runtime.GOOS != "darwin" && !sameDir(alt, root) {
 		var other string
 		if other, err = find(alt); err == nil && other != "" {
-			if d != "" {
-				err = several([]string{d, other})
-			} else {
+			if d == "" {
 				d = other
+			} else if !sameDir(d, other) {
+				err = several([]string{d, other})
 			}
 		}
 	}
@@ -179,6 +179,15 @@ func Discoverable(dir string) bool {
 // find returns the one folder in root holding snare state. It fails closed
 // when several do, or when a suggested name holds a snare config that is
 // unsafe to use, rather than starting over beside it.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
+}
+
 func find(root string) (string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {

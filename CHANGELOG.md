@@ -27,7 +27,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Fixed
 - Re-running `snare arm` no longer plants a second k8s, pypi-upload or mcp canary, restores deleted canary files with their original token, and moves existing canaries to a new webhook.
 - `snare arm` retries a failed test alert on the next run and exits non-zero until it passes, so an unattended re-run cannot hide it.
-- Local state is found when `XDG_CONFIG_HOME` differs between runs (for example a login shell and cron or sudo), instead of enrolling a second device.
+- On Linux, local state under `~/.config` is found when `XDG_CONFIG_HOME` points elsewhere, and the reverse (for example a login shell and cron or sudo), instead of enrolling a second device.
 
 ### Removed
 - The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.

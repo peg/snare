@@ -535,3 +535,23 @@ func TestDefaultConfigFoundWhenXDGDiffers(t *testing.T) {
 		t.Fatalf("Dir() = %s; want an error for state in both roots", d)
 	}
 }
+
+func TestDefaultConfigSpelledDifferently(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		t.Skip("XDG_CONFIG_HOME applies to Linux and BSD only")
+	}
+	home, _ := setup(t)
+	def := filepath.Join(home, ".config", Names[0])
+	writeConfig(t, def)
+	link := filepath.Join(home, "cfglink")
+	if err := os.Symlink(filepath.Join(home, ".config"), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, xdg := range []string{filepath.Join(home, ".config") + "/", link} {
+		forget()
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		if d, err := Dir(); err != nil || d == "" {
+			t.Fatalf("XDG_CONFIG_HOME=%s: Dir() = %q, %v; want the one folder", xdg, d, err)
+		}
+	}
+}

@@ -249,28 +249,6 @@ jobs:
             printf -- '- Active Worker version: `%s`\n' "$EXPECTED_VERSION_ID"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify callback hosts
-        if: inputs.operation == 'deploy'
-        env:
-          CALLBACK_HOSTS: ${{ secrets.SNARE_CALLBACK_HOST }}
-        run: |
-          set -euo pipefail
-          mapfile -t hosts <<<"$CALLBACK_HOSTS"
-          for i in "${!hosts[@]}"; do
-            for attempt in {1..30}; do
-              # An unregistered token records nothing; this checks DNS, TLS and routing.
-              code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
-                "https://${hosts[$i]}/c/deploycheck-00000000000000000000000000000000" || true)"
-              if [[ "$code" =~ ^[24][0-9][0-9]$ ]]; then break; fi
-              if [[ "$attempt" -eq 30 ]]; then
-                echo "Callback host $((i + 1)) did not answer over HTTPS (last status: ${code:-none})." >&2
-                exit 1
-              fi
-              sleep 2
-            done
-          done
-          echo "All ${#hosts[@]} callback hosts answered." | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Record deployed version and rollback command
         if: inputs.operation == 'deploy'
         working-directory: worker
@@ -289,3 +267,25 @@ jobs:
             echo
             echo "Rollback with \`cd worker && npx wrangler rollback --env=\`."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify callback hosts
+        if: inputs.operation == 'deploy'
+        env:
+          CALLBACK_HOSTS: ${{ secrets.SNARE_CALLBACK_HOST }}
+        run: |
+          set -euo pipefail
+          mapfile -t hosts <<<"$CALLBACK_HOSTS"
+          for i in "${!hosts[@]}"; do
+            for attempt in {1..30}; do
+              # An unregistered token records nothing; the Worker answers it with 200.
+              code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
+                "https://${hosts[$i]}/c/deploycheck-00000000000000000000000000000000" || true)"
+              if [[ "$code" == 200 ]]; then break; fi
+              if [[ "$attempt" -eq 30 ]]; then
+                echo "Callback host $((i + 1)) did not answer over HTTPS (last status: ${code:-none})." >&2
+                exit 1
+              fi
+              sleep 2
+            done
+          done
+          echo "All ${#hosts[@]} callback hosts answered." | tee -a "$GITHUB_STEP_SUMMARY"
