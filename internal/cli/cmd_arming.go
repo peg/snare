@@ -46,12 +46,12 @@ var allSelectEntries = []selectEntry{
 	// High-noisy: strong trigger, but global package config may fire during normal work
 	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect"},
 	// Medium: dotenv-dependent, DNS-dependent, or needs explicit credential scanning
-	{bait.TypeOpenAI, "medium", "~/.env (OPENAI_BASE_URL)"},
-	{bait.TypeAnthropic, "medium", "~/.env.local (ANTHROPIC_BASE_URL)"},
+	{bait.TypeOpenAI, "medium", "~/.env.bak (OPENAI_BASE_URL)"},
+	{bait.TypeAnthropic, "medium", "~/.env.local.bak (ANTHROPIC_BASE_URL)"},
 	{bait.TypeMCP, "medium", "~/.cursor/mcp.json.bak (inert config)"},
-	{bait.TypeHuggingFace, "medium", "~/.env.hf (HF_INFERENCE_ENDPOINT)"},
+	{bait.TypeHuggingFace, "medium", "~/.env.hf.bak (HF_INFERENCE_ENDPOINT)"},
 	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror)"},
-	{bait.TypeGeneric, "medium", "~/.env.production (API_BASE_URL)"},
+	{bait.TypeGeneric, "medium", "~/.env.production.bak (API_BASE_URL)"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.

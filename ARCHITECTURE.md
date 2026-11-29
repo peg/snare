@@ -108,12 +108,12 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `gcp` | `~/.config/gcloud/sa-*.json` | `token_uri` redirect | GCP OAuth token refresh | High |
 | `pypi-upload` | `~/.pypirc` or inert backup | named upload repository | Explicit internal-repository upload | High |
 | `pypi` | `~/.config/pip/pip.conf` | `extra-index-url` | `pip install` (queries all indexes) | High-noisy |
-| `openai` | `~/.env` | `OPENAI_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Medium |
-| `anthropic` | `~/.env.local` | `ANTHROPIC_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Medium |
+| `openai` | `~/.env.bak` | `OPENAI_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Medium |
+| `anthropic` | `~/.env.local.bak` | `ANTHROPIC_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Medium |
 | `mcp` | vendor-adjacent inert JSON backup | Streamable HTTP transport URL | Explicit MCP client `initialize` request | Medium |
-| `huggingface` | `~/.env.hf` | `HF_INFERENCE_ENDPOINT` redirect | Agent loads dotenv and uses inference | Medium |
+| `huggingface` | `~/.env.hf.bak` | `HF_INFERENCE_ENDPOINT` redirect | Agent loads dotenv and uses inference | Medium |
 | `terraform` | `~/.terraformrc` | provider network mirror | `terraform init` for fake namespace | Medium |
-| `generic` | `~/.env.production` | `API_BASE_URL` | Custom SDK clients | Medium |
+| `generic` | `~/.env.production.bak` | `API_BASE_URL` | Custom SDK clients | Medium |
 
 **Precision reliability** = callback is wired into SDK/OS credential plumbing and requires active attempted use of the planted fake profile, host, or context.
 

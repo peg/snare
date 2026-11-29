@@ -109,9 +109,15 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		filepath.Join(home, ".ssh"),
 		filepath.Join(home, ".npmrc"),
 		filepath.Join(home, ".pip"),
+		filepath.Join(home, ".env.bak"),
+		filepath.Join(home, ".env.local.bak"),
+		filepath.Join(home, ".env.production.bak"),
+		filepath.Join(home, ".env.hf.bak"),
+		// Paths used by earlier releases.
 		filepath.Join(home, ".env"),
 		filepath.Join(home, ".env.local"),
 		filepath.Join(home, ".env.production"),
+		filepath.Join(home, ".env.hf"),
 	}
 	if runtime.GOOS == "windows" {
 		if appData, err := os.UserConfigDir(); err == nil {

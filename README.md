@@ -145,10 +145,10 @@ The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <
 | `pypi` | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
 | `mcp` | `~/.cursor/mcp.json.bak` or a similar inert backup | Only if a client is pointed at the backup and connects to its fake server | Medium |
 | `terraform` | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
-| `openai` | `~/.env` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
-| `anthropic` | `~/.env.local` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
-| `huggingface` | `~/.env.hf` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
-| `generic` | `~/.env.production` | Only if a custom client loads the file and honors `API_BASE_URL` | Medium |
+| `openai` | `~/.env.bak` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
+| `anthropic` | `~/.env.local.bak` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
+| `huggingface` | `~/.env.hf.bak` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
+| `generic` | `~/.env.production.bak` | Only if a custom client loads the file and honors `API_BASE_URL` | Medium |
 
 **High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them.
 
