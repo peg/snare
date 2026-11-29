@@ -1080,3 +1080,44 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 		}
 	}
 }
+
+// Dotenv loaders such as python-dotenv walk up to ~/.env; a planted base URL
+// there would receive a project's real API key.
+func TestDotenvCanariesAvoidAutoLoadedNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	loaded := map[string]bool{".env": true, ".env.local": true, ".env.production": true,
+		".env.production.local": true, ".env.development": true, ".env.hf": true}
+	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace} {
+		paths, err := bait.DefaultPaths(bt)
+		if err != nil {
+			t.Fatalf("%s: %v", bt, err)
+		}
+		for _, p := range paths {
+			if loaded[filepath.Base(p)] || !strings.HasSuffix(p, ".bak") {
+				t.Errorf("%s planted at auto-loaded path %s", bt, p)
+			}
+		}
+	}
+}
+
+func TestRemoveDotenvCanaryAtLegacyPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, ".env")
+	params := testParams(t, bait.TypeOpenAI)
+	placed, err := bait.Plant(bait.TypeOpenAI, params, path, false)
+	if err != nil {
+		t.Fatalf("Plant: %v", err)
+	}
+	c := manifest.Canary{ID: params.TokenID, Path: placed.Path, Mode: placed.Mode,
+		Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("legacy ~/.env canary still exists after Remove")
+	}
+}

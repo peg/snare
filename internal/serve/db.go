@@ -207,7 +207,8 @@ func (d *DB) upsertToken(t tokenReg) error {
 			webhook_url   = excluded.webhook_url,
 			canary_type   = excluded.canary_type,
 			label         = excluded.label,
-			registered_at = excluded.registered_at
+			registered_at = CASE WHEN tokens.webhook_url IS excluded.webhook_url
+				THEN tokens.registered_at ELSE excluded.registered_at END
 		WHERE tokens.device_id = excluded.device_id
 	`, t.TokenID, t.DeviceID, t.WebhookURL, t.CanaryType, t.Label, t.RegisteredAt)
 	if err != nil {
@@ -249,6 +250,29 @@ func (d *DB) getToken(tokenID string) (*tokenReg, error) {
 	return &t, nil
 }
 
+// deviceTokens returns a device's active registrations, global-webhook
+// routes first, then oldest first.
+func (d *DB) deviceTokens(deviceID string) ([]*tokenReg, error) {
+	rows, err := d.db.Query(`
+		SELECT t.token_id, t.device_id, COALESCE(t.webhook_url,''), COALESCE(t.canary_type,''), COALESCE(t.label,''), t.registered_at
+		FROM tokens t JOIN token_owners o ON o.token_id = t.token_id AND o.device_id = t.device_id
+		WHERE t.device_id = ?
+		ORDER BY COALESCE(t.webhook_url,'') NOT IN ('', 'use-global'), t.registered_at, t.token_id LIMIT 100`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*tokenReg
+	for rows.Next() {
+		var t tokenReg
+		if err := rows.Scan(&t.TokenID, &t.DeviceID, &t.WebhookURL, &t.CanaryType, &t.Label, &t.RegisteredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &t)
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) revokeToken(tokenID, deviceID string) error {
 	owner, err := d.tokenOwner(tokenID)
 	if err != nil {
@@ -283,6 +307,9 @@ type event struct {
 	// Resolved from token registration (not stored in events)
 	CanaryType string
 	Label      string
+	// Set only on management alerts, never stored.
+	Notice             string
+	NewDestinationHost string
 }
 
 // insertEvent stores a new canary event.

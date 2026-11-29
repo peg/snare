@@ -25,11 +25,11 @@ var allCanaryTypes = []bait.Type{
 	bait.TypeGCP,
 	bait.TypePyPIUpload,
 	bait.TypePyPI,
+	bait.TypeMCP,
+	bait.TypeTerraform,
 	bait.TypeOpenAI,
 	bait.TypeAnthropic,
-	bait.TypeMCP,
 	bait.TypeHuggingFace,
-	bait.TypeTerraform,
 }
 
 // deprecatedCanaryTypes still plant when named explicitly, but are left out of

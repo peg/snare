@@ -109,9 +109,14 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		filepath.Join(home, ".ssh"),
 		filepath.Join(home, ".npmrc"),
 		filepath.Join(home, ".pip"),
+		filepath.Join(home, ".env.bak"),
+		filepath.Join(home, ".env.local.bak"),
+		filepath.Join(home, ".env.hf.bak"),
+		// Paths used by earlier releases.
 		filepath.Join(home, ".env"),
 		filepath.Join(home, ".env.local"),
 		filepath.Join(home, ".env.production"),
+		filepath.Join(home, ".env.hf"),
 	}
 	if runtime.GOOS == "windows" {
 		if appData, err := os.UserConfigDir(); err == nil {
@@ -291,4 +296,26 @@ func cmdScan(args []string) {
 	if nModified > 0 || nMissing > 0 || len(orphans) > 0 {
 		os.Exit(1)
 	}
+}
+
+var legacyDotenvNames = map[string]bool{".env": true, ".env.local": true, ".env.production": true, ".env.hf": true}
+
+// legacyDotenvWarnings flags dotenv canaries planted by earlier releases at
+// names that dotenv loaders discover, where a project's real key could be sent
+// to the canary base URL.
+func legacyDotenvWarnings(active []manifest.Canary) []string {
+	var out []string
+	for _, c := range active {
+		switch c.Type {
+		case "openai", "anthropic", "generic", "huggingface":
+			if legacyDotenvNames[filepath.Base(c.Path)] {
+				fix := fmt.Sprintf("move it: snare disarm --type %s && snare plant --type %s", c.Type, c.Type)
+				if c.Type == "generic" {
+					fix = "remove it: snare disarm --type generic"
+				}
+				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; %s", c.Type, c.Path, fix))
+			}
+		}
+	}
+	return out
 }

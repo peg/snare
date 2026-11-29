@@ -450,11 +450,12 @@ func DefaultPaths(t Type) ([]string, error) {
 		}
 		return []string{filepath.Join(dir, "gcloud", "sa-prod-backup.json")}, nil
 	case TypeOpenAI:
-		// .env in home dir — picked up by dotenv loaders and scanned by agents
-		return []string{filepath.Join(home, ".env")}, nil
+		// Dotenv canaries use inert backup names, like the mcp type. Loaders such
+		// as python-dotenv walk up to ~/.env, which would send a project's real
+		// key to the planted base URL.
+		return []string{filepath.Join(home, ".env.bak")}, nil
 	case TypeAnthropic:
-		// .env.local in home dir — separate from OpenAI to avoid collisions
-		return []string{filepath.Join(home, ".env.local")}, nil
+		return []string{filepath.Join(home, ".env.local.bak")}, nil
 	case TypeSSH:
 		// Append a fake host entry to ~/.ssh/config
 		// Fires via ProxyCommand when agent tries to SSH to the fake host
@@ -496,9 +497,7 @@ func DefaultPaths(t Type) ([]string, error) {
 		// resolution time. Callback payload is fully under our control.
 		return []string{filepath.Join(home, ".aws", "config")}, nil
 	case TypeHuggingFace:
-		// ~/.env.hf: pairs a fake token with the public inference endpoint
-		// override. It remains conditional on an agent loading this dotenv file.
-		return []string{filepath.Join(home, ".env.hf")}, nil
+		return []string{filepath.Join(home, ".env.hf.bak")}, nil
 	case TypeGit:
 		// Append a credential.helper entry to ~/.gitconfig
 		// Scoped to a fake internal git server hostname
@@ -694,7 +693,7 @@ endpoint_url          = {{.CallbackURL}}
 
 	// OpenAI: OPENAI_BASE_URL is respected by the official OpenAI Python + Node SDKs.
 	// Reliability: MEDIUM
-	//   - Fires IF the agent reads ~/.env AND honors OPENAI_BASE_URL in the same process
+	//   - Fires IF the agent reads ~/.env.bak AND exports OPENAI_BASE_URL in the same process
 	//   - Not all agents load dotenv files — depends on how the agent's environment is set up
 	TypeOpenAI: template.Must(template.New("openai").Parse(
 		`{{with .Comment}}# {{.}}
@@ -705,7 +704,7 @@ OPENAI_BASE_URL={{.CallbackURL}}/v1
 	// Anthropic: ANTHROPIC_BASE_URL is respected by the official Anthropic Python + Node SDKs.
 	//
 	// Reliability: MEDIUM
-	//   - Fires IF the agent reads ~/.env.local AND honors ANTHROPIC_BASE_URL
+	//   - Fires IF the agent reads ~/.env.local.bak AND exports ANTHROPIC_BASE_URL
 	//   - Same conditional as OpenAI — depends on agent's dotenv loading behavior
 	//   - Still valuable: Claude-based agents often have ANTHROPIC_API_KEY in their env
 	TypeAnthropic: template.Must(template.New("anthropic").Parse(
@@ -865,10 +864,10 @@ region = us-east-1
 credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"{{.FakeKeyID}}\",\"SecretAccessKey\":\"{{.FakeToken}}\"}"'
 `)),
 
-	// HuggingFace: plants ~/.env.hf with an inference endpoint override.
+	// HuggingFace: plants ~/.env.hf.bak with an inference endpoint override.
 	//
 	// Reliability: MEDIUM
-	//   - Fires IF the agent loads ~/.env.hf and uses inference APIs
+	//   - Fires IF the agent loads ~/.env.hf.bak and uses inference APIs
 	//   - HF_INFERENCE_ENDPOINT is part of huggingface_hub's public config surface
 	//   - HUGGING_FACE_HUB_TOKEN is the legacy env var — both are set for coverage
 	//   - Mirrors the OpenAI (OPENAI_BASE_URL) and Anthropic (ANTHROPIC_BASE_URL) approach

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peg/snare/internal/bait"
+	"github.com/peg/snare/internal/manifest"
 )
 
 func TestAllCanaryTypesMatchesImplementedInventory(t *testing.T) {
@@ -17,11 +20,11 @@ func TestAllCanaryTypesMatchesImplementedInventory(t *testing.T) {
 		bait.TypeGCP,
 		bait.TypePyPIUpload,
 		bait.TypePyPI,
+		bait.TypeMCP,
+		bait.TypeTerraform,
 		bait.TypeOpenAI,
 		bait.TypeAnthropic,
-		bait.TypeMCP,
 		bait.TypeHuggingFace,
-		bait.TypeTerraform,
 	}
 
 	if len(allCanaryTypes) != len(want) {
@@ -103,6 +106,22 @@ func TestReliabilityDemotionsAndNoisyTier(t *testing.T) {
 	details := reliabilityDetailsFor(string(bait.TypePyPI))
 	if details.marker != "▲" || details.description == "" {
 		t.Fatalf("unexpected pypi reliability details: %+v", details)
+	}
+}
+
+func TestLegacyDotenvWarnings(t *testing.T) {
+	home := t.TempDir()
+	active := []manifest.Canary{
+		{Type: "openai", Path: filepath.Join(home, ".env")},
+		{Type: "huggingface", Path: filepath.Join(home, ".env.hf")},
+		{Type: "anthropic", Path: filepath.Join(home, ".env.local.bak")},
+		{Type: "aws", Path: filepath.Join(home, ".env")},
+		{Type: "generic", Path: filepath.Join(home, ".env.production")},
+	}
+	got := legacyDotenvWarnings(active)
+	if len(got) != 3 || !strings.Contains(got[0], "snare disarm --type openai && snare plant --type openai") ||
+		!strings.Contains(got[1], "huggingface") || !strings.HasSuffix(got[2], "remove it: snare disarm --type generic") {
+		t.Fatalf("legacyDotenvWarnings = %v", got)
 	}
 }
 

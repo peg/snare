@@ -28,7 +28,7 @@ var precisionTypes = []bait.Type{
 // selectEntry describes one row in the --select TUI.
 type selectEntry struct {
 	t    bait.Type
-	tier string // "precision", "high", "high-noisy", "medium"
+	tier string // "precision", "high", "high-noisy", "medium", "low"
 	path string // short description of where it plants
 }
 
@@ -47,11 +47,12 @@ var allSelectEntries = []selectEntry{
 	// High-noisy: strong trigger, but global package config may fire during normal work
 	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect, deprecated"},
 	// Medium: dotenv-dependent, DNS-dependent, or needs explicit credential scanning
-	{bait.TypeOpenAI, "medium", "~/.env (OPENAI_BASE_URL), deprecated"},
-	{bait.TypeAnthropic, "medium", "~/.env.local (ANTHROPIC_BASE_URL), deprecated"},
 	{bait.TypeMCP, "medium", "~/.cursor/mcp.json.bak (inert config)"},
-	{bait.TypeHuggingFace, "medium", "~/.env.hf (HF_INFERENCE_ENDPOINT), deprecated"},
 	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror), deprecated"},
+	// Low: inert dotenv backups that fire only if something loads them explicitly
+	{bait.TypeOpenAI, "low", "~/.env.bak (inert backup, OPENAI_BASE_URL), deprecated"},
+	{bait.TypeAnthropic, "low", "~/.env.local.bak (inert backup, ANTHROPIC_BASE_URL), deprecated"},
+	{bait.TypeHuggingFace, "low", "~/.env.hf.bak (inert backup, HF_INFERENCE_ENDPOINT), deprecated"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
@@ -75,6 +76,7 @@ func runSelectTUI() ([]bait.Type, error) {
 		"high":       "\033[32m", // green
 		"high-noisy": "\033[35m", // magenta
 		"medium":     "\033[36m", // cyan
+		"low":        "\033[90m", // grey
 	}
 	reset := "\033[0m"
 	bold := "\033[1m"

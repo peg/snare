@@ -129,8 +129,7 @@ export class D1Store {
           OR (${count("'tokens'")} < ? AND (SELECT COUNT(*) FROM tokens WHERE device_id = ?) < ?))
         ON CONFLICT(token) DO UPDATE SET webhook_url = excluded.webhook_url,
           canary_type = excluded.canary_type, label = excluded.label,
-          registered_at = CASE WHEN tokens.revoked = 0 AND tokens.webhook_url = excluded.webhook_url
-            AND tokens.canary_type = excluded.canary_type AND tokens.label = excluded.label
+          registered_at = CASE WHEN tokens.webhook_url = excluded.webhook_url
             THEN tokens.registered_at ELSE excluded.registered_at END,
           revision = CASE WHEN tokens.revoked = 0 AND tokens.webhook_url = excluded.webhook_url
             AND tokens.canary_type = excluded.canary_type AND tokens.label = excluded.label
@@ -159,6 +158,12 @@ export class D1Store {
     if (result[0].meta.changes > 0) return true;
     const existing = await this.getToken(token);
     return Boolean(existing && existing.device_id === deviceId && existing.revoked);
+  }
+
+  async activeTokens(deviceId, limit = 100) {
+    const { results } = await this.statement(`SELECT * FROM tokens WHERE device_id = ? AND revoked = 0
+      ORDER BY webhook_url <> 'use-global', registered_at, token LIMIT ?`, deviceId, limit).all();
+    return results.map(row => ({ ...row, revoked: false }));
   }
 
   async getEvents(token, { proofId = null, limit = 10 } = {}) {

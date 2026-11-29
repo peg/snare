@@ -261,6 +261,10 @@ describe("Cloudflare runtime with real D1", () => {
     await callback(`/proof/${PROOF}`);
     await failedFirstDelivery();
     expect((await request("/api/revoke", { token_id: TOKEN, device_id: owner })).status).toBe(200);
+    await eventually(() => expect(outbound).toHaveLength(2));
+    expect(outbound[1].url).toBe(WEBHOOK);
+    expect(outbound[1].body).toContain("canary revoked");
+    expect(outbound[1].body).not.toContain(SECRET);
     expect((await register(other, OTHER_SECRET)).status).toBe(403);
     expect((await request(`/api/events/${TOKEN}`, undefined, OTHER_SECRET)).status).toBe(401);
     const history = await (await request(`/api/events/${TOKEN}`)).json();
@@ -273,7 +277,7 @@ describe("Cloudflare runtime with real D1", () => {
     expect((await rows("SELECT device_id, revision, revoked FROM tokens"))[0]).toEqual({ device_id: owner, revision: 3, revoked: 0 });
     sinkStatus = 204;
     expect((await request("/__runtime/scheduled", {}, null)).status).toBe(204);
-    expect(outbound).toHaveLength(1);
+    expect(outbound).toHaveLength(2);
   });
 
   it("does not acknowledge or retain an event whose outbox insert rolls back", async () => {

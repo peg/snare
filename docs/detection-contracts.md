@@ -24,9 +24,9 @@ Proof levels:
 | `pypi-upload` | No | Template only | A publisher explicitly selects the named internal repository from the planted `.pypirc`. |
 | `pypi` (deprecated) | No | Template only | pip queries the configured extra index during normal dependency resolution; intentionally noisy. |
 | `mcp` | No | Manual probe | An MCP client explicitly loads the inert vendor-adjacent backup and initializes a fake HTTP server. |
-| `openai` (deprecated) | No | Template only | A process loads the planted dotenv file and honors `OPENAI_BASE_URL`. |
-| `anthropic` (deprecated) | No | Template only | A process loads the planted dotenv file and honors `ANTHROPIC_BASE_URL`. |
-| `huggingface` (deprecated) | No | Template only | A process loads the planted dotenv file and honors `HF_INFERENCE_ENDPOINT`. |
+| `openai` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.bak` backup and honors `OPENAI_BASE_URL`. |
+| `anthropic` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.local.bak` backup and honors `ANTHROPIC_BASE_URL`. |
+| `huggingface` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.hf.bak` backup and honors `HF_INFERENCE_ENDPOINT`. |
 | `terraform` (deprecated) | No | Template only | Terraform resolves a provider under the planted fake namespace. |
 
 The CI canary lab runs in strict mode: missing AWS CLI, OpenSSH, kubectl, Git,

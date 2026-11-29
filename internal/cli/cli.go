@@ -438,7 +438,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		if err != nil {
 			return p, err
 		}
-		// ProfileName used as a comment label in the .env.hf file
+		// ProfileName used as a comment label in the .env.hf.bak file
 		if label != "" {
 			p.ProfileName = label + "-hf"
 		} else {
