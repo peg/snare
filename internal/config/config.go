@@ -149,7 +149,12 @@ func (c *Config) Save() error {
 		return err
 	}
 
-	data, err := json.MarshalIndent(c, "", "  ")
+	// A derivable API base is left out so configs stay readable by older CLIs.
+	out := *c
+	if out.APIBaseURL == strings.TrimSuffix(out.CallbackBase, "/c") {
+		out.APIBaseURL = ""
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err
 	}

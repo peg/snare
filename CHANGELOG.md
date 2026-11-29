@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ### Changed
 - Receivers answer AWS CLI and SDK requests with an AWS-style 403 instead of an image.
+- `config.json` leaves out `api_base` when the callback base implies it, so those configs stay readable by older CLIs.
 
 ## [0.7.0] - 2026-11-29
 

@@ -399,6 +399,24 @@ func TestSave(t *testing.T) {
 		}
 	})
 
+	t.Run("omits an API base the callback base implies", func(t *testing.T) {
+		home := setupHome(t)
+		for _, tt := range []struct{ callback, api, want string }{
+			{"https://snare.sh/c", DefaultAPIBase, ""},
+			{"https://edge.example.net/c", DefaultAPIBase, DefaultAPIBase},
+		} {
+			cfg := &Config{DeviceID: "dev-abc", CallbackBase: tt.callback, APIBaseURL: tt.api}
+			if err := cfg.Save(); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			data, _ := os.ReadFile(filepath.Join(home, "state", configFile))
+			var saved Config
+			if err := json.Unmarshal(data, &saved); err != nil || saved.APIBaseURL != tt.want || saved.APIBase() != tt.api || cfg.APIBaseURL != tt.api {
+				t.Fatalf("%s: saved api_base %q (err %v), want %q", tt.callback, saved.APIBaseURL, err, tt.want)
+			}
+		}
+	})
+
 	t.Run("returns error when config dir cannot be created", func(t *testing.T) {
 		parent := filepath.Join(t.TempDir(), "homefile")
 		if err := os.WriteFile(parent, []byte("x"), 0600); err != nil {
