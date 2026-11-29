@@ -31,7 +31,6 @@ var decorPools = map[Type]decorPool{
 	TypeMCP:         {accounts: []string{"warehouse", "analytics", "reporting", "metrics"}, services: []string{"vault", "secrets", "keys", "credentials"}},
 	TypeOpenAI:      {comments: []string{"", "openai — backup key", "team key, rotate quarterly", "OpenAI (shared)"}},
 	TypeAnthropic:   {comments: []string{"", "anthropic — backup key", "team key, rotate quarterly", "Anthropic (shared)"}},
-	TypeGeneric:     {comments: []string{"", "service credentials", "prod API key", "do not commit"}},
 	TypeHuggingFace: {comments: []string{"", "huggingface — {name}", "HF inference (team)", "hub token"}},
 	TypeGit:         {accounts: []string{"deploy-bot", "ci-bot", "release-bot", "build-svc"}},
 	TypeTerraform:   {comments: []string{"", "{name} — provider mirror", "mirror for internal providers", "air-gapped provider mirror"}},

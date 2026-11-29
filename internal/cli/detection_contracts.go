@@ -30,7 +30,6 @@ var detectionProof = map[bait.Type]proofLevel{
 	bait.TypeMCP:         proofManualProbe,
 	bait.TypeHuggingFace: proofTemplate,
 	bait.TypeTerraform:   proofTemplate,
-	bait.TypeGeneric:     proofTemplate,
 }
 
 func proofLevelFor(t bait.Type) proofLevel {

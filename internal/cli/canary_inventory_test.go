@@ -22,7 +22,6 @@ func TestAllCanaryTypesMatchesImplementedInventory(t *testing.T) {
 		bait.TypeMCP,
 		bait.TypeHuggingFace,
 		bait.TypeTerraform,
-		bait.TypeGeneric,
 	}
 
 	if len(allCanaryTypes) != len(want) {
@@ -66,7 +65,7 @@ func TestReliabilityDetailsForPrecisionTypes(t *testing.T) {
 }
 
 func TestRetiredCanariesRemainKnownButUnsupported(t *testing.T) {
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe} {
+	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
 		if !isKnownCanaryType(string(bt)) {
 			t.Errorf("retired type %s must remain recognizable for status and teardown", bt)
 		}
@@ -104,5 +103,18 @@ func TestReliabilityDemotionsAndNoisyTier(t *testing.T) {
 	details := reliabilityDetailsFor(string(bait.TypePyPI))
 	if details.marker != "▲" || details.description == "" {
 		t.Fatalf("unexpected pypi reliability details: %+v", details)
+	}
+}
+
+func TestDeprecatedCanariesStayPlantableButLeaveAll(t *testing.T) {
+	for bt := range deprecatedCanaryTypes {
+		if !isSupportedCanaryType(bt) {
+			t.Errorf("deprecated type %s must remain plantable when named", bt)
+		}
+		for _, all := range defaultAllCanaryTypes() {
+			if all == bt {
+				t.Errorf("deprecated type %s must not be planted by --all", bt)
+			}
+		}
 	}
 }

@@ -135,24 +135,23 @@ Evaluating Snare for a team or lab? Start with the [enterprise evaluation guide]
 | `git` | `~/.gitconfig` | Git accesses the fake host (scoped URL rewrite) |
 | `npm` | `~/.npmrc` | npm looks up a package under the fake scope |
 
-The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`:
+The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`. Deprecated types still plant when named, print a warning, and are left out of `--all`:
 
 | Type | Planted in | Fires when | Tier |
 |------|------------|------------|------|
 | `aws` | `~/.aws/config` | The AWS CLI, or an SDK that supports `endpoint_url`, uses the profile | High |
 | `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
 | `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
-| `pypi` | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
+| `pypi` (deprecated) | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
 | `mcp` | `~/.cursor/mcp.json.bak` or a similar inert backup | Only if a client is pointed at the backup and connects to its fake server | Medium |
-| `terraform` | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
-| `openai` | `~/.env` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
-| `anthropic` | `~/.env.local` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
-| `huggingface` | `~/.env.hf` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
-| `generic` | `~/.env.production` | Only if a custom client loads the file and honors `API_BASE_URL` | Medium |
+| `terraform` (deprecated) | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
+| `openai` (deprecated) | `~/.env` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
+| `anthropic` (deprecated) | `~/.env.local` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
+| `huggingface` (deprecated) | `~/.env.hf` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
 
 **High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them.
 
-Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github` and `stripe` were retired because they relied on unsupported client behavior; existing instances stay visible and removable.
+Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe` and `generic` were retired because they relied on unsupported client behavior; existing instances stay visible and removable.
 
 ### awsproc in detail
 
@@ -208,7 +207,7 @@ snare disarm                 # remove all canaries (keep config)
 More:
 
 ```sh
-snare arm --select | --all   # pick canaries, or plant all 15 types (includes noisy pypi)
+snare arm --select | --all   # pick canaries, or plant all 9 non-deprecated types
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)
