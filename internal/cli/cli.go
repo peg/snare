@@ -227,6 +227,15 @@ func Run(args []string, version string) {
 	rest := args[1:]
 
 	switch cmd {
+	case "arm", "doctor", "repair", "sync", "prove", "serve":
+	default:
+		if hasFlag(rest, "--help") || hasFlag(rest, "-h") {
+			fmt.Print(usage)
+			return
+		}
+	}
+
+	switch cmd {
 	case "arm":
 		cmdArm(rest)
 	case "disarm":
