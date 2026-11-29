@@ -116,6 +116,12 @@ func (f *fakeSnareAPI) Expire(tokenID string) {
 	}
 }
 
+func (f *fakeSnareAPI) SetRegisterMisses(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.registerMisses = n
+}
+
 func (f *fakeSnareAPI) TokenCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1327,5 +1333,113 @@ func TestInitStateDir(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(busy); len(entries) != 1 {
 		t.Fatalf("foreign folder changed: %v", entries)
+	}
+}
+
+func TestArmUnattendedFleetRun(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	env := map[string]string{
+		"SNARE_CALLBACK_BASE": api.URL() + "/c",
+		"SNARE_WEBHOOK":       "https://hooks.example.test/fleet",
+	}
+
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "arm", "--label", "fleet")
+	if code != 0 {
+		t.Fatalf("first arm exit %d:\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "Where would you like to receive alerts?") {
+		t.Fatalf("unattended arm prompted:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "test callback recorded") {
+		t.Fatalf("first arm should send a test callback:\n%s", stdout)
+	}
+	tokens := api.TokenCount()
+
+	stdout, stderr, code = runSnareWithEnv(t, home, env, "arm", "--label", "fleet")
+	if code != 0 {
+		t.Fatalf("re-arm exit %d:\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "(0 new,") || strings.Contains(stdout, "test callback") {
+		t.Fatalf("re-arm should plant nothing and send no test alert:\n%s", stdout)
+	}
+	if api.TokenCount() != tokens {
+		t.Fatalf("re-arm registered tokens: %d -> %d", tokens, api.TokenCount())
+	}
+}
+
+func TestArmExitsNonZeroWhenRegistrationFails(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	env := map[string]string{"SNARE_CALLBACK_BASE": api.URL() + "/c", "SNARE_WEBHOOK": "https://hooks.example.test/fleet"}
+	if _, _, code := runSnareWithEnv(t, home, env, "arm", "--dry-run"); code != 0 {
+		t.Fatalf("dry-run exit %d", code)
+	}
+	api.SetRegisterMisses(1000)
+
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "arm")
+	if code == 0 {
+		t.Fatalf("arm should fail when registrations fail:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+
+	api.SetRegisterMisses(0)
+	stdout, stderr, code = runSnareWithEnv(t, home, env, "arm")
+	if code != 0 || api.TokenCount() < 5 {
+		t.Fatalf("re-arm should register the earlier canaries (exit %d, %d tokens):\nstdout:\n%s\nstderr:\n%s", code, api.TokenCount(), stdout, stderr)
+	}
+}
+
+func TestArmRefusesUnattendedRunWithoutDestination(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	stdout, stderr, code := runSnareWithEnv(t, home, map[string]string{"SNARE_WEBHOOK": "", "SNARE_CALLBACK_BASE": ""}, "arm")
+	if code == 0 || !strings.Contains(stderr, "no terminal and no webhook") {
+		t.Fatalf("want refusal, got exit %d:\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+}
+
+func TestArmReplantsMissingAndSendsTestOnWebhookChange(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	env := map[string]string{"SNARE_CALLBACK_BASE": api.URL() + "/c", "SNARE_WEBHOOK": "https://hooks.example.test/one"}
+	if stdout, stderr, code := runSnareWithEnv(t, home, env, "arm"); code != 0 {
+		t.Fatalf("arm exit %d:\n%s\n%s", code, stdout, stderr)
+	}
+	if err := os.Remove(filepath.Join(home, ".npmrc")); err != nil {
+		t.Fatal(err)
+	}
+	env["SNARE_WEBHOOK"] = "https://hooks.example.test/two"
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "arm")
+	if code != 0 || !strings.Contains(stdout, "(1 new, 4 already armed)") || !strings.Contains(stdout, "webhook updated") || !strings.Contains(stdout, "test callback recorded") {
+		t.Fatalf("want npm replanted, webhook updated and a test alert (exit %d):\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+}
+
+func TestDisarmKeepsStateWhenRemovalFails(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	env := map[string]string{"SNARE_CALLBACK_BASE": api.URL() + "/c", "SNARE_WEBHOOK": "https://hooks.example.test/x"}
+	if stdout, stderr, code := runSnareWithEnv(t, home, env, "arm"); code != 0 {
+		t.Fatalf("arm exit %d:\n%s\n%s", code, stdout, stderr)
+	}
+	npmrc := filepath.Join(home, ".npmrc")
+	data, err := os.ReadFile(npmrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(npmrc, []byte(strings.Replace(string(data), "=", "= ", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "disarm", "--purge")
+	if code == 0 {
+		t.Fatalf("disarm should fail when a canary cannot be removed:\n%s\n%s", stdout, stderr)
+	}
+	if stdout, _, code := runSnareWithEnv(t, home, env, "status"); code != 0 || !strings.Contains(stdout, "npm") {
+		t.Fatalf("state should survive a failed disarm (exit %d):\n%s", code, stdout)
 	}
 }

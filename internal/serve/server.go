@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -48,6 +49,8 @@ type Server struct {
 	trustedProxyNets []*net.IPNet
 	webhookClient    *http.Client
 	runAsync         func(func())
+	tamperMu         sync.Mutex
+	tamperSent       map[string]time.Time
 }
 
 // tokenPattern validates token IDs in URL paths.

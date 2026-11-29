@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -253,6 +254,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prev, err := s.db.getToken(body.TokenID)
+	if err != nil {
+		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 	if err := s.db.upsertToken(tokenReg{
 		TokenID:      body.TokenID,
 		DeviceID:     body.DeviceID,
@@ -268,6 +274,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		log.Printf("upsertToken: %v", err)
 		return
+	}
+	if prev != nil && prev.DeviceID == body.DeviceID && prev.WebhookURL != body.WebhookURL {
+		s.sendTamperAlert(r, []*tokenReg{prev}, "destination_changed", body.WebhookURL)
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
@@ -312,6 +321,11 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prev, err := s.db.getToken(body.TokenID)
+	if err != nil {
+		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 	if err := s.db.revokeToken(body.TokenID, body.DeviceID); err != nil {
 		if errors.Is(err, errTokenOwned) {
 			jsonResp(w, http.StatusForbidden, map[string]string{"error": "device_id mismatch — only the owner can revoke"})
@@ -320,12 +334,82 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
+	if prev != nil && prev.DeviceID == body.DeviceID {
+		s.sendTamperAlert(r, []*tokenReg{prev}, "revoked", "")
+	}
 
 	jsonResp(w, http.StatusOK, map[string]string{
 		"status":   "revoked",
 		"token_id": body.TokenID,
 	})
 }
+
+// sendTamperAlert tells the previous destinations of regs that they were
+// revoked, redirected or had their device secret rotated. Management calls
+// authenticate with the device secret stored in config.json, so whoever reads
+// that file could otherwise silence a canary. Coalescing is per destination,
+// so changes routed to a decoy webhook cannot hide real ones. At most 10
+// destinations are alerted per call, in the order of regs.
+func (s *Server) sendTamperAlert(r *http.Request, regs []*tokenReg, notice, newWebhookURL string) {
+	now := time.Now().UTC()
+	newHost := ""
+	if notice == "destination_changed" {
+		newHost = "operator default"
+		if newWebhookURL != "use-global" {
+			newHost = "unknown"
+			if u, err := url.Parse(newWebhookURL); err == nil && u.Hostname() != "" {
+				newHost = u.Hostname()
+			}
+		}
+	}
+	s.tamperMu.Lock()
+	if s.tamperSent == nil {
+		s.tamperSent = map[string]time.Time{}
+	}
+	for id, at := range s.tamperSent {
+		if now.Sub(at) >= tamperWindow {
+			delete(s.tamperSent, id)
+		}
+	}
+	type target struct {
+		dest string
+		reg  *tokenReg
+	}
+	var targets []target
+	for _, reg := range regs {
+		dest := reg.WebhookURL
+		if dest == "" || dest == "use-global" {
+			dest = s.cfg.WebhookURL
+		}
+		if _, recent := s.tamperSent[dest]; dest == "" || recent || len(targets) >= 10 {
+			continue
+		}
+		s.tamperSent[dest] = now
+		targets = append(targets, target{dest, reg})
+	}
+	s.tamperMu.Unlock()
+	for _, t := range targets {
+		e := event{
+			TokenID:            t.reg.TokenID,
+			DeviceID:           t.reg.DeviceID,
+			Timestamp:          now.Format(time.RFC3339),
+			IP:                 clientIP(r, s.trustedProxyNets),
+			UserAgent:          r.Header.Get("User-Agent"),
+			Method:             r.Method,
+			Path:               r.URL.Path,
+			Notice:             notice,
+			NewDestinationHost: newHost,
+		}
+		log.Printf("TAMPER_ALERT notice=%s token=*** ip=***", notice)
+		s.runAsync(func() {
+			if err := deliverWebhook(s.webhookClient, t.dest, e, t.reg); err != nil {
+				log.Printf("TAMPER_ALERT_FAILED reason=delivery token=***")
+			}
+		})
+	}
+}
+
+const tamperWindow = time.Minute
 
 // ─── POST /api/rotate ────────────────────────────────────────────────────────
 
@@ -370,6 +454,11 @@ func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
 	if !updated {
 		jsonResp(w, http.StatusUnauthorized, map[string]string{"error": "unknown device_id"})
 		return
+	}
+	if regs, err := s.db.deviceTokens(body.DeviceID); err != nil {
+		log.Printf("TAMPER_ALERT_FAILED reason=lookup")
+	} else {
+		s.sendTamperAlert(r, regs, "secret_rotated", "")
 	}
 
 	jsonResp(w, http.StatusOK, map[string]string{

@@ -178,6 +178,7 @@ Advanced:
 
 Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
+                               also: SNARE_WEBHOOK env var
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --all                        plant all canary types except deprecated ones
   --select                     interactive checklist to pick which canaries to arm
@@ -438,7 +439,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		if err != nil {
 			return p, err
 		}
-		// ProfileName used as a comment label in the .env.hf file
+		// ProfileName used as a comment label in the .env.hf.bak file
 		if label != "" {
 			p.ProfileName = label + "-hf"
 		} else {

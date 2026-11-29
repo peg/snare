@@ -1,6 +1,7 @@
 #!/bin/sh
 # Snare install script
 # Usage: curl -fsSL https://snare.sh/install | sh
+#        SNARE_VERSION=v0.7.0 sh install.sh
 set -e
 
 REPO="peg/snare"
@@ -29,13 +30,16 @@ case "$OS" in
     ;;
 esac
 
-# Fetch latest release version
-LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-  | grep '"tag_name"' \
-  | sed 's/.*"tag_name": "\(.*\)".*/\1/')
-
+# SNARE_VERSION pins a release (e.g. v0.7.0); fleets should always pin.
+LATEST="${SNARE_VERSION:-}"
 if [ -z "$LATEST" ]; then
-  echo "Failed to fetch latest release" >&2
+  LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+    | grep '"tag_name"' \
+    | sed 's/.*"tag_name": "\(.*\)".*/\1/')
+fi
+
+if ! printf '%s' "$LATEST" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "Unexpected release tag: ${LATEST:-none}" >&2
   exit 1
 fi
 

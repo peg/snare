@@ -48,3 +48,9 @@ func restoreTerminal(fd int, old *termios) {
 	syscall.Syscall(syscall.SYS_IOCTL, //nolint:errcheck
 		uintptr(fd), darwinTIOCSETA, uintptr(unsafe.Pointer(old)))
 }
+
+func isTerminal(fd int) bool {
+	var t termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), darwinTIOCGETA, uintptr(unsafe.Pointer(&t)))
+	return errno == 0
+}

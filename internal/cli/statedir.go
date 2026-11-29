@@ -27,7 +27,7 @@ func prepareStateDir(args []string) {
 		return
 	}
 	if want == "" {
-		if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		if !stdinIsTerminal() {
 			return
 		}
 		if want, err = promptStateDir(); err != nil {

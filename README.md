@@ -145,11 +145,11 @@ The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <
 | `pypi` (deprecated) | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
 | `mcp` | `~/.cursor/mcp.json.bak` or a similar inert backup | Only if a client is pointed at the backup and connects to its fake server | Medium |
 | `terraform` (deprecated) | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
-| `openai` (deprecated) | `~/.env` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Medium |
-| `anthropic` (deprecated) | `~/.env.local` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Medium |
-| `huggingface` (deprecated) | `~/.env.hf` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Medium |
+| `openai` (deprecated) | `~/.env.bak` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Low |
+| `anthropic` (deprecated) | `~/.env.local.bak` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Low |
+| `huggingface` (deprecated) | `~/.env.hf.bak` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Low |
 
-**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them.
+**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them. **Low** canaries are inert backups that fire only if something loads them explicitly.
 
 Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe` and `generic` were retired because they relied on unsupported client behavior; existing instances stay visible and removable.
 
@@ -194,7 +194,7 @@ Snare fires on use, not on reads: an agent that only reads `~/.aws/config` trigg
 Everyday:
 
 ```sh
-snare arm [--webhook <url>]  # plant precision canaries and send a test alert
+snare arm [--webhook <url>]  # plant precision canaries; test alert when new ones are planted
 snare prove --run            # safely trip each precision canary and confirm the hit was recorded
 snare doctor                 # health check; says what to fix
 snare status                 # canaries and when each last fired

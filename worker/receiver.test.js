@@ -19,6 +19,7 @@ afterEach(() => {
   databases.splice(0).forEach(db => db.close());
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function fixture(overrides = {}) {
@@ -148,6 +149,142 @@ describe("integrated receiver admission and evidence", () => {
     expect(result.events[0].device_id).toBe(owner);
     expect(result.events[0].deliveries[0].state).toBe("cancelled");
     expect((await store.getToken(TOKEN)).device_id).toBe(owner);
+  });
+
+  it("alerts the previous destination when a token is revoked or redirected, once per destination window", async () => {
+    const { env } = fixture();
+    const seen = new Set();
+    env.NOTIFICATION_RATE_LIMITER.limit.mockImplementation(async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const second = "receiver-token-87654321";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, owner, { token_id: second })).status).toBe(200);
+    expect((await register(env, owner)).status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    const evil = "https://discord.com/api/webhooks/1/attacker-secret-path";
+    expect((await register(env, owner, { webhook_url: evil, label: "moved" })).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe(WEBHOOK);
+    expect(init.body).toContain("canary alert destination changed");
+    expect(init.body).toContain("discord.com");
+    expect(init.body).toContain("192.0.2.1");
+    expect(init.body).not.toContain("attacker-secret-path");
+    expect(init.body).not.toContain(SECRET);
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    seen.clear();
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: owner }))).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][0]).toBe(evil);
+    expect(fetch.mock.calls[1][1].body).toContain("canary revoked");
+    expect(fetch.mock.calls[1][1].body).toContain("within 60s are not alerted separately");
+  });
+
+  it("does not let a decoy destination or exhausted delivery budget silence real tamper alerts", async () => {
+    const { env, db } = fixture({ STORE_LIMITS: JSON.stringify({ dailyAttemptsPerDevice: 1 }) });
+    const seen = new Set();
+    env.NOTIFICATION_RATE_LIMITER.limit.mockImplementation(async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const decoy = "receiver-token-decoy0001";
+    const attacker = "https://discord.com/api/webhooks/1/attacker";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, owner, { token_id: decoy, webhook_url: attacker })).status).toBe(200);
+    expect((await register(env, owner, { token_id: decoy, webhook_url: `${attacker}-2` })).status).toBe(200);
+    expect((await register(env, owner, { token_id: decoy, webhook_url: attacker })).status).toBe(200);
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([attacker, `${attacker}-2`]);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[2][0]).toBe(WEBHOOK);
+    expect(fetch.mock.calls[2][1].body).toContain("canary revoked");
+    expect(db.count("delivery_attempts")).toBe(0);
+  });
+
+  it("coalesces tamper alerts per destination across devices", async () => {
+    const { env } = fixture();
+    const seen = new Set();
+    env.NOTIFICATION_RATE_LIMITER.limit.mockImplementation(async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const otherSecret = `${SECRET}-other`;
+    const other = await enroll(env, otherSecret);
+    const second = "receiver-token-87654321";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, other, { token_id: second }, otherSecret)).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: other }, otherSecret))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect([...seen].every(key => /^tamper:[0-9a-f]{16}$/.test(key))).toBe(true);
+  });
+
+  it("sends tamper alerts when the notification limiter is unavailable", async () => {
+    const { env } = fixture();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    env.NOTIFICATION_RATE_LIMITER.limit.mockRejectedValue(new Error("fixture limiter unavailable"));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith("TAMPER_ALERT_FAILED reason=limiter_unavailable");
+  });
+
+  it("alerts each token destination once when the device secret is rotated", async () => {
+    const { env } = fixture();
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const other = "https://discord.com/api/webhooks/2/second";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, owner, { token_id: "receiver-token-87654321" })).status).toBe(200);
+    expect((await register(env, owner, { token_id: "receiver-token-other0001", webhook_url: other })).status).toBe(200);
+    const rotated = await invoke(env, api("rotate", { device_id: owner, new_secret: "n".repeat(64) }));
+    expect(rotated.status).toBe(200);
+    expect(fetch.mock.calls.map(call => call[0]).sort()).toEqual([other, WEBHOOK].sort());
+    expect(fetch.mock.calls[0][1].body).toContain("device secret rotated");
+    expect(fetch.mock.calls[0][1].body).not.toContain("n".repeat(64));
+  });
+
+  it("keeps an older token inside the rotation cap after a label change", async () => {
+    const { env } = fixture();
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    for (let i = 0; i < 10; i++) {
+      vi.setSystemTime(NOW + (i + 1) * 1000);
+      expect((await register(env, owner, { token_id: `receiver-decoy-${String(i).padStart(4, "0")}`,
+        webhook_url: `https://discord.com/api/webhooks/${i}/decoy` })).status).toBe(200);
+    }
+    vi.setSystemTime(NOW + 20000);
+    expect((await register(env, owner, { label: "relabelled" })).status).toBe(200);
+    expect((await invoke(env, api("rotate", { device_id: owner, new_secret: "n".repeat(64) }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(fetch.mock.calls.map(call => call[0])).toContain(WEBHOOK);
+  });
+
+  it("commits a rotation when the tamper lookup fails", async () => {
+    const { env } = fixture();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    vi.spyOn(D1Store.prototype, "activeTokens").mockRejectedValue(new Error("fixture d1 down"));
+    expect((await invoke(env, api("rotate", { device_id: owner, new_secret: "n".repeat(64) }))).status).toBe(200);
+    expect(errors).toHaveBeenCalledWith("TAMPER_ALERT_FAILED reason=lookup");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps management working when a tamper alert cannot be delivered", async () => {
+    const { env, store } = fixture();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    fetch.mockRejectedValue(new Error("fixture network down"));
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith("TAMPER_ALERT_FAILED reason=delivery");
+    expect((await store.getToken(TOKEN)).revoked).toBe(true);
   });
 
   it("returns the newest page and finds an old proof before limiting a 40-event history", async () => {

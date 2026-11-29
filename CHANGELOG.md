@@ -10,13 +10,20 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ## [Unreleased]
 
 ### Added
+- [Fleet deployment](docs/fleet.md) guide and an Ansible role for arming many machines and accounts.
+- `SNARE_WEBHOOK` sets the `arm` webhook, and `SNARE_VERSION` pins the release the installers fetch.
 - `snare arm` and `snare init` ask where to keep local state, offering plain folder names under the user config directory; `--state-dir` and `SNARE_HOME` set it for scripts. `snare config` and `snare status` print it.
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.
 
 ### Changed
 - `snare serve --tls-domain` keeps its certificate cache in `certs/` beside the database instead of `$HOME/.snare/serve/certs`.
+- `snare arm` never prompts without a terminal and refuses a first unattended run without an alert destination. It exits non-zero when a canary fails to plant or register or the test alert fails, removes canaries that could not register, and sends a test alert only when it planted something or the webhook changed.
+- `snare disarm` exits non-zero and keeps snare state when a canary cannot be removed.
 - `snare plant` without `--type` plants `awsproc` instead of `aws`.
 - `openai`, `anthropic`, `huggingface`, `pypi` and `terraform` are deprecated: they still plant when named, print a warning, and are left out of `--all`.
+
+### Fixed
+- Re-running `snare arm` no longer plants a second k8s, pypi-upload or mcp canary, restores deleted canary files with their original token, and moves existing canaries to a new webhook.
 
 ### Removed
 - The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
@@ -30,6 +37,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Callback replies to kubectl and npm are a plain 401 JSON instead of an image, on the hosted Worker and `snare serve`.
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.
+- `openai`, `anthropic` and `huggingface` canaries are planted as inert backups (`~/.env.bak`, `~/.env.local.bak`, `~/.env.hf.bak`). The old `~/.env` paths were picked up by dotenv loaders that search parent directories, which could send a project's real API key to the canary base URL. `snare doctor` and `snare status` warn about canaries left at the old paths; move each with `snare disarm --type <type> && snare plant --type <type>`. `disarm` and `scan` still find the old paths.
+- Revoking an active canary, changing its webhook or rotating the device secret alerts the previous webhook, on the hosted Worker (D1 only for rotation) and `snare serve`, so a stolen device secret cannot silence canaries unnoticed. Each is a single best-effort attempt, coalesced to one per webhook per minute, so a full `snare disarm` sends one.
 
 ## [0.6.0] - 2026-11-28
 

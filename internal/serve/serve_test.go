@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -1061,5 +1062,272 @@ func TestHandleEventsFiltersByProofID(t *testing.T) {
 	}
 	if rr := get("?proof_id=nothex"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("malformed proof_id status = %d, want 400", rr.Code)
+	}
+}
+
+func TestTamperAlertsPreviousDestinationOncePerWindow(t *testing.T) {
+	var bodies []string
+	whServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r.Body)
+		bodies = append(bodies, buf.String())
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whServer.Close()
+
+	s := testServer(t)
+	s.cfg.WebhookURL = whServer.URL
+	s.webhookClient = whServer.Client()
+
+	const (
+		deviceID = "dev-tamper-001"
+		secret   = "tampersecret00000000000000000001"
+	)
+	if err := s.db.createDevice(deviceID, secret); err != nil {
+		t.Fatalf("createDevice: %v", err)
+	}
+	for _, id := range []string{"tamper-token-aaa111", "tamper-token-bbb222"} {
+		if err := s.db.upsertToken(tokenReg{TokenID: id, DeviceID: deviceID, WebhookURL: "use-global",
+			CanaryType: "aws", Label: "prod", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+			t.Fatalf("upsertToken: %v", err)
+		}
+	}
+	call := func(handler http.HandlerFunc, body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/x", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("User-Agent", "tamper-test/1.0")
+		rr := httptest.NewRecorder()
+		handler(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+		}
+	}
+
+	call(s.handleRegister, `{"token_id":"tamper-token-aaa111","device_id":"dev-tamper-001","webhook_url":"use-global","canary_type":"aws","label":"prod"}`)
+	if len(bodies) != 0 {
+		t.Fatalf("unchanged registration alerted: %v", bodies)
+	}
+	call(s.handleRegister, `{"token_id":"tamper-token-aaa111","device_id":"dev-tamper-001","webhook_url":"https://hooks.slack.com/services/ATTACKER/PATH","canary_type":"aws","label":"prod"}`)
+	call(s.handleRevoke, `{"token_id":"tamper-token-bbb222","device_id":"dev-tamper-001"}`)
+	if len(bodies) != 1 {
+		t.Fatalf("expected one coalesced alert, got %d", len(bodies))
+	}
+	var got map[string]interface{}
+	if err := json.Unmarshal([]byte(bodies[0]), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got["event"] != "canary.destination_changed" || got["new_destination_host"] != "hooks.slack.com" ||
+		got["label"] != "prod" || got["user_agent"] != "tamper-test/1.0" {
+		t.Fatalf("unexpected payload: %v", got)
+	}
+	if strings.Contains(bodies[0], "ATTACKER") || strings.Contains(bodies[0], secret) {
+		t.Fatalf("payload leaked secret material: %s", bodies[0])
+	}
+
+	s.tamperSent = nil
+	call(s.handleRevoke, `{"token_id":"tamper-token-bbb222","device_id":"dev-tamper-001"}`)
+	if len(bodies) != 1 {
+		t.Fatalf("revoking an already revoked token alerted")
+	}
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-token-bbb222", DeviceID: deviceID, WebhookURL: "use-global",
+		CanaryType: "aws", Label: "staging", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatalf("upsertToken: %v", err)
+	}
+	call(s.handleRevoke, `{"token_id":"tamper-token-bbb222","device_id":"dev-tamper-001"}`)
+	if len(bodies) != 2 || !strings.Contains(bodies[1], `"event":"canary.revoked"`) {
+		t.Fatalf("expected revoke alert, got %v", bodies)
+	}
+}
+
+func TestTamperAlertTitles(t *testing.T) {
+	e := event{TokenID: "tok-12345678", Notice: "revoked", Timestamp: "2026-01-01T00:00:00Z"}
+	reg := &tokenReg{Label: "prod"}
+	d := buildDiscordPayload(e, reg, canaryTypes["aws"], false)
+	if title := d["embeds"].([]map[string]interface{})[0]["title"]; title != "⚠️ AWS canary revoked — prod" {
+		t.Fatalf("discord title = %v", title)
+	}
+	e.Notice, e.NewDestinationHost = "destination_changed", "discord.com"
+	sl := buildSlackPayload(e, reg, canaryTypes["aws"], false)
+	if !strings.Contains(sl["text"].(string), "canary alert destination changed") {
+		t.Fatalf("slack text = %v", sl["text"])
+	}
+}
+
+type recordingTransport struct {
+	urls   []string
+	bodies []string
+	status int
+}
+
+func (rt *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r.Body)
+	rt.urls = append(rt.urls, r.URL.String())
+	rt.bodies = append(rt.bodies, buf.String())
+	return &http.Response{StatusCode: rt.status, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+func tamperFixture(t *testing.T) (*Server, *recordingTransport, func(http.HandlerFunc, string) int) {
+	t.Helper()
+	s := testServer(t)
+	rt := &recordingTransport{status: http.StatusOK}
+	s.webhookClient = &http.Client{Transport: rt}
+	if err := s.db.createDevice("dev-tamper-002", "tampersecret00000000000000000002"); err != nil {
+		t.Fatalf("createDevice: %v", err)
+	}
+	call := func(handler http.HandlerFunc, body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/x", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer tampersecret00000000000000000002")
+		rr := httptest.NewRecorder()
+		handler(rr, req)
+		return rr.Code
+	}
+	return s, rt, call
+}
+
+func TestTamperAlertDecoyDestinationCannotSilenceRealOne(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	const real = "https://hooks.slack.com/services/REAL/OWNER/HOOK"
+	const attacker = "https://discord.com/api/webhooks/1/attacker"
+	reg := func(token, hook string) string {
+		return `{"token_id":"` + token + `","device_id":"dev-tamper-002","webhook_url":"` + hook + `","canary_type":"aws","label":"prod"}`
+	}
+	for _, body := range []string{reg("tamper-real-0001", real), reg("tamper-decoy-001", attacker),
+		reg("tamper-decoy-001", attacker+"-2"), reg("tamper-decoy-001", attacker)} {
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	if code := call(s.handleRevoke, `{"token_id":"tamper-real-0001","device_id":"dev-tamper-002"}`); code != http.StatusOK {
+		t.Fatalf("revoke: %d", code)
+	}
+	if len(rt.urls) != 3 || rt.urls[2] != real || !strings.Contains(rt.bodies[2], "canary revoked") ||
+		!strings.Contains(rt.bodies[2], "not alerted separately") {
+		t.Fatalf("real destination was not alerted: %v", rt.urls)
+	}
+}
+
+func TestTamperAlertOnSecretRotationAndDeliveryFailure(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	rt.status = http.StatusInternalServerError
+	for _, body := range []string{
+		`{"token_id":"tamper-rot-00001","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/A","canary_type":"aws","label":"a"}`,
+		`{"token_id":"tamper-rot-00002","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/A","canary_type":"aws","label":"b"}`,
+		`{"token_id":"tamper-rot-00003","device_id":"dev-tamper-002","webhook_url":"https://hooks.slack.com/services/B","canary_type":"aws","label":"c"}`,
+	} {
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	var code int
+	logs := captureLogs(t, func() {
+		code = call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000002"}`)
+	})
+	if code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 2 || !strings.Contains(rt.bodies[0], "device secret rotated") || strings.Contains(rt.bodies[0], "newsecret") {
+		t.Fatalf("unexpected rotation alerts: %v %v", rt.urls, rt.bodies)
+	}
+	if !strings.Contains(logs, "TAMPER_ALERT_FAILED reason=delivery") {
+		t.Fatalf("delivery failure not logged: %s", logs)
+	}
+}
+
+func TestTamperRotationCapsDestinationsAndKeepsOrder(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	s.cfg.WebhookURL = "https://hooks.slack.com/services/GLOBAL"
+	reg := func(token, hook string) {
+		t.Helper()
+		body := `{"token_id":"` + token + `","device_id":"dev-tamper-002","webhook_url":"` + hook + `","canary_type":"aws","label":"x"}`
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	for i := 0; i < 12; i++ {
+		reg(fmt.Sprintf("tamper-cap-%05d", i), fmt.Sprintf("https://discord.com/api/webhooks/%d/x", i))
+	}
+	reg("tamper-cap-global", "use-global")
+	rt.urls, rt.bodies = nil, nil
+	// An unchanged re-register must not move a token to the end of the order.
+	if _, err := s.db.db.Exec(`UPDATE tokens SET registered_at = '2020-01-01T00:00:00Z' WHERE token_id = 'tamper-cap-00011'`); err != nil {
+		t.Fatal(err)
+	}
+	reg("tamper-cap-00011", "https://discord.com/api/webhooks/11/x")
+	if code := call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000003"}`); code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 10 || rt.urls[0] != s.cfg.WebhookURL || rt.urls[1] != "https://discord.com/api/webhooks/11/x" {
+		t.Fatalf("unexpected rotation fan-out: %v", rt.urls)
+	}
+}
+
+func TestTamperCoalescesPerDestinationAcrossDevices(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	if err := s.db.createDevice("dev-tamper-003", "tampersecret00000000000000000003"); err != nil {
+		t.Fatal(err)
+	}
+	const hook = "https://hooks.slack.com/services/SHARED"
+	for _, reg := range []tokenReg{{TokenID: "tamper-shared-01", DeviceID: "dev-tamper-002"}, {TokenID: "tamper-shared-02", DeviceID: "dev-tamper-003"}} {
+		reg.WebhookURL, reg.CanaryType, reg.RegisteredAt = hook, "aws", "2026-01-01T00:00:00Z"
+		if err := s.db.upsertToken(reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(s.handleRevoke, `{"token_id":"tamper-shared-01","device_id":"dev-tamper-002"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/revoke", strings.NewReader(`{"token_id":"tamper-shared-02","device_id":"dev-tamper-003"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer tampersecret00000000000000000003")
+	rr := httptest.NewRecorder()
+	s.handleRevoke(rr, req)
+	if rr.Code != http.StatusOK || len(rt.urls) != 1 {
+		t.Fatalf("expected one alert per destination, got %d (status %d)", len(rt.urls), rr.Code)
+	}
+}
+
+func TestDeviceTokensRequiresOwnership(t *testing.T) {
+	s, _, _ := tamperFixture(t)
+	if err := s.db.createDevice("dev-tamper-004", "tampersecret00000000000000000004"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-owned-001", DeviceID: "dev-tamper-002", WebhookURL: "use-global", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.db.Exec(`PRAGMA foreign_keys = OFF; UPDATE tokens SET device_id = 'dev-tamper-004' WHERE token_id = 'tamper-owned-001'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"dev-tamper-002", "dev-tamper-004"} {
+		if regs, err := s.db.deviceTokens(id); err != nil || len(regs) != 0 {
+			t.Fatalf("%s: got %v, %v", id, regs, err)
+		}
+	}
+}
+
+func TestTamperRotationKeepsOlderTokenAfterLabelChange(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	const real = "https://hooks.slack.com/services/REAL"
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-label-real", DeviceID: "dev-tamper-002", WebhookURL: real,
+		CanaryType: "aws", Label: "prod", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if err := s.db.upsertToken(tokenReg{TokenID: fmt.Sprintf("tamper-label-%04d", i), DeviceID: "dev-tamper-002",
+			WebhookURL: fmt.Sprintf("https://discord.com/api/webhooks/%d/decoy", i), CanaryType: "aws",
+			RegisteredAt: fmt.Sprintf("2026-01-02T00:00:%02dZ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := `{"token_id":"tamper-label-real","device_id":"dev-tamper-002","webhook_url":"` + real + `","canary_type":"aws","label":"renamed"}`
+	if code := call(s.handleRegister, body); code != http.StatusOK {
+		t.Fatalf("register: %d", code)
+	}
+	if code := call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000004"}`); code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 10 || rt.urls[0] != real {
+		t.Fatalf("real webhook pushed past the cap: %v", rt.urls)
 	}
 }
