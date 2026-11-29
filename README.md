@@ -194,7 +194,7 @@ Snare fires on use, not on reads: an agent that only reads `~/.aws/config` trigg
 Everyday:
 
 ```sh
-snare arm [--webhook <url>]  # plant precision canaries and send a test alert
+snare arm [--webhook <url>]  # plant precision canaries; test alert when new ones are planted
 snare prove --run            # safely trip each precision canary and confirm the hit was recorded
 snare doctor                 # health check; says what to fix
 snare status                 # canaries and when each last fired

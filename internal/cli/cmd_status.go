@@ -96,6 +96,10 @@ func cmdDisarm(args []string) {
 			removed++
 		}
 
+		if removed < len(targets) {
+			fmt.Fprintf(os.Stderr, "\n  ✗ %d of %d canaries could not be removed; snare state kept so you can retry or use --force.\n", len(targets)-removed, len(targets))
+			os.Exit(1)
+		}
 		fmt.Printf("\n  ✓ %d canaries removed. Machine disarmed.\n", removed)
 	}
 

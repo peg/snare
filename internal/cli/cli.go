@@ -178,6 +178,7 @@ Advanced:
 
 Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
+                               also: SNARE_WEBHOOK env var
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --all                        plant all canary types except deprecated ones
   --select                     interactive checklist to pick which canaries to arm
@@ -225,6 +226,15 @@ func Run(args []string, version string) {
 
 	cmd := args[0]
 	rest := args[1:]
+
+	switch cmd {
+	case "arm", "doctor", "repair", "sync", "prove", "serve":
+	default:
+		if hasFlag(rest, "--help") || hasFlag(rest, "-h") {
+			fmt.Print(usage)
+			return
+		}
+	}
 
 	switch cmd {
 	case "arm":

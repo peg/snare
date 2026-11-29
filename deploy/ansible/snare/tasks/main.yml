@@ -1,0 +1,130 @@
+---
+- name: Check settings
+  ansible.builtin.assert:
+    that:
+      - snare_state in ['present', 'absent']
+      - snare_users | length > 0
+      - snare_state == 'absent' or snare_version is match('^v[0-9]+\.[0-9]+\.[0-9]+$')
+      - snare_state == 'absent' or snare_version[1:] is version('0.7.0', '>=')
+      - snare_release_url is match('^https://')
+      - snare_api_base == '' or snare_callback_base != ''
+    fail_msg: >-
+      Set snare_users and snare_version (v0.7.0 or later), use an https snare_release_url,
+      and set snare_callback_base with snare_api_base.
+    quiet: true
+
+- name: Read installed version
+  ansible.builtin.command: "{{ snare_install_dir }}/snare --version"
+  register: snare_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install snare {{ snare_version }}
+  when:
+    - snare_state == 'present'
+    - not ansible_check_mode
+    - snare_installed.stdout | default('') != 'snare ' ~ snare_version
+  become: true
+  vars:
+    snare_arch: "{{ {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_facts.architecture] }}"
+    snare_archive: "snare_{{ ansible_facts.system | lower }}_{{ snare_arch }}.tar.gz"
+  block:
+    - name: Create download directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: snare_tmp
+
+    - name: Download release archive
+      ansible.builtin.get_url:
+        url: "{{ snare_release_url }}/{{ snare_archive }}"
+        checksum: "sha256:{{ snare_release_url }}/checksums.txt"
+        dest: "{{ snare_tmp.path }}/{{ snare_archive }}"
+        mode: "0600"
+
+    # tar directly: unarchive needs GNU tar, which macOS lacks.
+    - name: Extract binary
+      ansible.builtin.command:
+        argv: [tar, -xzf, "{{ snare_tmp.path }}/{{ snare_archive }}", -C, "{{ snare_tmp.path }}", snare]
+      changed_when: true
+
+    - name: Create install directory
+      ansible.builtin.file:
+        path: "{{ snare_install_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install binary
+      ansible.builtin.copy:
+        src: "{{ snare_tmp.path }}/snare"
+        dest: "{{ snare_install_dir }}/snare"
+        remote_src: true
+        owner: "0"
+        group: "0"
+        mode: "0755"
+  always:
+    - name: Remove download directory
+      ansible.builtin.file:
+        path: "{{ snare_tmp.path }}"
+        state: absent
+      when: snare_tmp.path is defined
+
+# Secrets go in on stdin, never argv or the task environment, which Ansible
+# puts on the remote command line. The next task prints the CLI output,
+# which holds none of them.
+- name: Arm canaries
+  when: snare_state == 'present' and not ansible_check_mode
+  ansible.builtin.command:
+    argv: "{{ snare_loader + [snare_install_dir ~ '/snare', 'arm'] + (['--label', snare_label] if snare_label else []) + (['--all'] if snare_all else []) }}"
+    stdin: |-
+      {% for k, v in snare_secrets.items() if v %}
+      {{ k }}={{ v | quote }}
+      {% endfor %}
+  vars:
+    snare_loader: ['/bin/sh', '-c', 'set -a; eval "$(cat)"; set +a; exec "$@"', 'sh']
+    snare_secrets:
+      SNARE_WEBHOOK: "{{ snare_webhook }}"
+      SNARE_CALLBACK_BASE: "{{ snare_callback_base }}"
+      SNARE_API_BASE: "{{ snare_api_base }}"
+      SNARE_ENROLLMENT_TOKEN: "{{ snare_enrollment_token }}"
+  become: true
+  become_user: "{{ item }}"
+  loop: "{{ snare_users }}"
+  register: snare_arm
+  changed_when: "'(0 new,' not in snare_arm.stdout or 'webhook updated' in snare_arm.stdout"
+  failed_when: false
+  ignore_errors: true
+  no_log: true
+
+- name: Disarm canaries
+  when: snare_state == 'absent' and snare_installed.rc | default(1) == 0
+  ansible.builtin.command:
+    argv: ["{{ snare_install_dir }}/snare", disarm, --purge]
+  become: true
+  become_user: "{{ item }}"
+  loop: "{{ snare_users }}"
+  register: snare_disarm
+  changed_when: "'✓ 0 canaries removed' not in snare_disarm.stdout"
+  failed_when: snare_disarm.rc != 0
+
+- name: Show arm results
+  when: snare_state == 'present' and not ansible_check_mode
+  ansible.builtin.debug:
+    msg: "{{ ['rc=' ~ item.rc | default('?')] + item.stdout_lines | default([]) + item.stderr_lines | default([]) + [item.msg | default('')] }}"
+  loop: "{{ snare_arm.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Fail if any user was not fully armed
+  when: snare_state == 'present' and not ansible_check_mode
+  ansible.builtin.assert:
+    that: snare_arm.results | map(attribute='rc', default=1) | reject('equalto', 0) | list == []
+    fail_msg: "snare arm failed for:{% for r in snare_arm.results if r.rc | default(1) != 0 %} {{ r.item }}{% endfor %}"
+    quiet: true
+
+- name: Remove binary
+  when: snare_state == 'absent'
+  become: true
+  ansible.builtin.file:
+    path: "{{ snare_install_dir }}/snare"
+    state: absent

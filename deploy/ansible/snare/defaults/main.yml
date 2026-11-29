@@ -1,0 +1,12 @@
+---
+snare_state: present
+snare_version: ""
+snare_users: []
+snare_install_dir: /usr/local/bin
+snare_release_url: "https://github.com/peg/snare/releases/download/{{ snare_version }}"
+snare_label: ""
+snare_all: false
+snare_webhook: ""
+snare_callback_base: ""
+snare_api_base: ""
+snare_enrollment_token: ""
