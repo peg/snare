@@ -1,10 +1,16 @@
-// Package manifest tracks what canaries have been planted and where.
-// Stored as manifest.json in the state directory — this is metadata, NOT bait.
+// Package manifest tracks what canaries have been planted and where. It is
+// kept encrypted in the state directory so the folder does not read as a list
+// of bait. The key sits beside it, so this hides the list from casual reads,
+// not from a process that knows snare's format.
 package manifest
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,8 +19,14 @@ import (
 	"github.com/peg/snare/internal/state"
 )
 
-const manifestFile = "manifest.json"
-const currentVersion = 2
+const (
+	dataFile       = "data"
+	keyFile        = "data.key"
+	legacyFile     = "manifest.json"
+	currentVersion = 2
+)
+
+var aad = []byte("snare manifest v1")
 
 // Mode describes how bait was written to disk.
 type Mode string
@@ -53,53 +65,138 @@ type Manifest struct {
 	Canaries []Canary `json:"canaries"`
 }
 
-// Load reads manifest.json.
-// Returns an empty manifest (not an error) if none exists yet.
+// Load reads the manifest, folding in and encrypting a plaintext one left by
+// an older release. Returns an empty manifest (not an error) if none exists.
 func Load() (*Manifest, error) {
+	m := &Manifest{Version: currentVersion}
 	dir, err := state.Dir()
-	if err != nil {
-		return nil, err
+	if err != nil || dir == "" {
+		return m, err
 	}
-	if dir == "" {
-		return &Manifest{Version: currentVersion}, nil
-	}
-	path := filepath.Join(dir, manifestFile)
-
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return &Manifest{Version: currentVersion}, nil
+	sealed, err := readFile(filepath.Join(dir, dataFile))
+	if err == nil && sealed != nil {
+		var plain []byte
+		if plain, err = open(dir, sealed); err == nil {
+			err = decode(plain, m)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("manifest corrupt or unreadable: %w", err)
+	legacyPath := filepath.Join(dir, legacyFile)
+	plain, err := readFile(legacyPath)
+	if err != nil || plain == nil {
+		return m, err
 	}
-
-	if m.Version > currentVersion {
-		return nil, fmt.Errorf("manifest version %d is newer than this binary supports (%d) — upgrade snare", m.Version, currentVersion)
+	var old Manifest
+	if err := decode(plain, &old); err != nil {
+		return nil, err
 	}
-
-	return &m, nil
+	for _, c := range old.Canaries {
+		if m.FindByID(c.ID) == nil {
+			m.Canaries = append(m.Canaries, c)
+		}
+	}
+	if m.DeviceID == "" {
+		m.DeviceID = old.DeviceID
+	}
+	// A failed migration leaves the plaintext in place for the next run.
+	if m.Save() == nil {
+		_ = os.Remove(legacyPath)
+	}
+	return m, nil
 }
 
-// Save writes manifest.json atomically.
-// Writes to a temp file first, then renames — prevents corruption on crash.
+func readFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+func decode(data []byte, m *Manifest) error {
+	if err := json.Unmarshal(data, m); err != nil {
+		return fmt.Errorf("manifest corrupt or unreadable: %w", err)
+	}
+	if m.Version > currentVersion {
+		return fmt.Errorf("manifest version %d is newer than this binary supports (%d) — upgrade snare", m.Version, currentVersion)
+	}
+	return nil
+}
+
+// Save encrypts and writes the manifest atomically.
 func (m *Manifest) Save() error {
 	dir, err := state.Ensure()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, manifestFile)
-
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
+	aead, err := cipherFor(dir, true)
+	if err != nil {
+		return err
+	}
+	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(data)+aead.Overhead())
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	return state.WriteFile(filepath.Join(dir, dataFile), aead.Seal(nonce, nonce, data, aad))
+}
 
-	return state.WriteFile(path, data)
+func open(dir string, data []byte) ([]byte, error) {
+	aead, err := cipherFor(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	n := aead.NonceSize()
+	if len(data) < n {
+		return nil, errors.New("manifest corrupt or unreadable")
+	}
+	plain, err := aead.Open(nil, data[:n], data[n:], aad)
+	if err != nil {
+		return nil, errors.New("manifest corrupt or does not match its key")
+	}
+	return plain, nil
+}
+
+// cipherFor returns AES-256-GCM under the state folder's key. With create, a
+// missing key is made exclusively so concurrent first runs agree on one.
+func cipherFor(dir string, create bool) (cipher.AEAD, error) {
+	path := filepath.Join(dir, keyFile)
+	key, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && create {
+		key = make([]byte, 32)
+		if _, err = rand.Read(key); err != nil {
+			return nil, err
+		}
+		var f *os.File
+		if f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			_, err = f.Write(key)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		} else if errors.Is(err, os.ErrExist) {
+			key, err = os.ReadFile(path)
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("manifest key %s is missing; `snare scan` still finds planted canaries", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("manifest key %s is corrupt", path)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 // AddPending writes a canary in pending state before bait is written to disk.

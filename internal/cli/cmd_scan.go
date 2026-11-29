@@ -193,11 +193,13 @@ func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest
 func cmdScan(args []string) {
 	m, err := manifest.Load()
 	if err != nil {
-		fatal(err)
+		// Without the manifest every planted canary shows up as unrecorded.
+		fmt.Fprintf(os.Stderr, "  ⚠  %v\n", err)
+		m = &manifest.Manifest{}
 	}
 
 	active := m.Active()
-	if len(active) == 0 {
+	if len(active) == 0 && err == nil {
 		fmt.Println("No active canaries. Run `snare arm` to deploy.")
 		return
 	}

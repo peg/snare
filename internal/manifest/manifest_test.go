@@ -1,9 +1,12 @@
 package manifest_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,14 +176,61 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Errorf("Content mismatch after reload")
 	}
 
-	// Verify manifest file exists with correct permissions
-	manifestPath := filepath.Join(dir, "state", "manifest.json")
-	info, err := os.Stat(manifestPath)
-	if err != nil {
-		t.Fatalf("manifest file not found: %v", err)
+	for _, name := range []string{"data", "data.key"} {
+		info, err := os.Stat(filepath.Join(dir, "state", name))
+		if err != nil {
+			t.Fatalf("%s not found: %v", name, err)
+		}
+		if info.Mode() != 0600 {
+			t.Errorf("%s permissions: want 0600, got %o", name, info.Mode())
+		}
 	}
-	if info.Mode() != 0600 {
-		t.Errorf("manifest permissions: want 0600, got %o", info.Mode())
+	sealed, _ := os.ReadFile(filepath.Join(dir, "state", "data"))
+	if bytes.Contains(sealed, []byte(c.Path)) || bytes.Contains(sealed, []byte("fake-profile")) {
+		t.Error("manifest is readable on disk")
+	}
+}
+
+func TestMigratesPlaintextManifest(t *testing.T) {
+	_, dir := tempManifest(t)
+	state := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := manifest.Manifest{Version: 2, Canaries: []manifest.Canary{sampleCanary("old-1")}}
+	enc := &manifest.Manifest{Version: 2, Canaries: []manifest.Canary{sampleCanary("new-1")}}
+	if err := enc.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(state, "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := manifest.Load()
+	if err != nil || got.FindByID("old-1") == nil || got.FindByID("new-1") == nil {
+		t.Fatalf("Load = %+v, %v; want both canaries", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "manifest.json")); !os.IsNotExist(err) {
+		t.Error("plaintext manifest left on disk")
+	}
+	if again, err := manifest.Load(); err != nil || len(again.Canaries) != 2 {
+		t.Fatalf("reload = %+v, %v", again, err)
+	}
+}
+
+func TestLoadRejectsWrongKey(t *testing.T) {
+	m, dir := tempManifest(t)
+	m.Add(sampleCanary("k"))
+	key := filepath.Join(dir, "state", "data.key")
+	if err := os.WriteFile(key, bytes.Repeat([]byte{1}, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Load(); err == nil {
+		t.Fatal("Load with the wrong key succeeded")
+	}
+	os.Remove(key)
+	if _, err := manifest.Load(); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("Load without key = %v, want missing key error", err)
 	}
 }
 
@@ -189,9 +239,8 @@ func TestAtomicWrite(t *testing.T) {
 	m.Add(sampleCanary("atomic-test"))
 
 	// No .tmp file should remain after Save
-	tmpPath := filepath.Join(dir, "state", "manifest.json.tmp")
-	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
-		t.Error("manifest.json.tmp still exists after atomic save")
+	if tmps, _ := filepath.Glob(filepath.Join(dir, "state", "*.tmp")); len(tmps) > 0 {
+		t.Errorf("temp files left after atomic save: %v", tmps)
 	}
 }
 
