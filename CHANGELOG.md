@@ -17,9 +17,14 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Changed
 - `snare arm` never prompts without a terminal and refuses a first unattended run without an alert destination. It exits non-zero when a canary fails to plant or register or the test alert fails, removes canaries that could not register, and sends a test alert only when it planted something or the webhook changed.
 - `snare disarm` exits non-zero and keeps snare state when a canary cannot be removed.
+- `snare plant` without `--type` plants `awsproc` instead of `aws`.
+- `openai`, `anthropic`, `huggingface`, `pypi` and `terraform` are deprecated: they still plant when named, print a warning, and are left out of `--all`.
 
 ### Fixed
 - Re-running `snare arm` no longer plants a second k8s, pypi-upload or mcp canary, restores deleted canary files with their original token, and moves existing canaries to a new webhook.
+
+### Removed
+- The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
 
 ### Security
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.

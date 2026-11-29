@@ -249,12 +249,6 @@ func (d *DB) getToken(tokenID string) (*tokenReg, error) {
 	return &t, nil
 }
 
-// deleteToken removes a token registration.
-func (d *DB) deleteToken(tokenID string) error {
-	_, err := d.db.Exec(`DELETE FROM tokens WHERE token_id = ?`, tokenID)
-	return err
-}
-
 func (d *DB) revokeToken(tokenID, deviceID string) error {
 	owner, err := d.tokenOwner(tokenID)
 	if err != nil {
@@ -302,11 +296,6 @@ func (d *DB) insertEvent(e event) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, e.TokenID, e.DeviceID, isTest, e.Timestamp, e.IP, e.UserAgent, e.Method, e.Path, e.Country, e.City, e.ASN, e.ASNOrg, e.CreatedAt, e.ProofID)
 	return err
-}
-
-// getEvents returns recent events for a token (newest first, limit 20).
-func (d *DB) getEvents(tokenID string) ([]event, error) {
-	return d.getProofEvents(tokenID, "")
 }
 
 func (d *DB) getProofEvents(tokenID, proofID string) ([]event, error) {

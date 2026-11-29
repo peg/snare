@@ -165,21 +165,6 @@ func TestNewGitHubToken(t *testing.T) {
 	})
 }
 
-func TestNewStripeKey(t *testing.T) {
-	t.Run("format", func(t *testing.T) {
-		key, err := NewStripeKey()
-		if err != nil {
-			t.Fatalf("NewStripeKey: %v", err)
-		}
-		if !strings.HasPrefix(key, "sk_live_") {
-			t.Errorf("expected prefix 'sk_live_', got %q", key)
-		}
-		if len(key) != 32 { // sk_live_ (8) + 24
-			t.Errorf("expected 32 chars, got %d: %q", len(key), key)
-		}
-	})
-}
-
 func TestNewOpenAIKey(t *testing.T) {
 	t.Run("format", func(t *testing.T) {
 		key, err := NewOpenAIKey()
@@ -342,7 +327,6 @@ func TestNoGiveawayStringsInAnyToken(t *testing.T) {
 		"AWSKeyID":  NewAWSKeyID,
 		"AWSSecret": NewAWSSecretKey,
 		"GitHub":    NewGitHubToken,
-		"Stripe":    NewStripeKey,
 		"OpenAI":    NewOpenAIKey,
 		"Anthropic": NewAnthropicKey,
 		"K8s":       NewK8sToken,
