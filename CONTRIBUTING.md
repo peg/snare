@@ -19,7 +19,7 @@ No external dependencies required. The CLI is a single static binary.
 cmd/snare/          entrypoint
 internal/cli/       command routing and UX
 internal/bait/      canary templates and plant/remove logic
-internal/manifest/  manifest.json management
+internal/manifest/  encrypted manifest
 internal/config/    config.json management
 internal/state/     state folder location
 internal/token/     credential token generation (crypto/rand)

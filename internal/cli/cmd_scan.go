@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/manifest"
 	"github.com/peg/snare/internal/state"
 )
@@ -125,10 +127,33 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		}
 	}
 
+	// Every planting spot, so a lost manifest cannot hide a canary type.
+	types := slices.Clone(allCanaryTypes)
+	for bt := range retiredCanaryTypes {
+		types = append(types, bt)
+	}
+	for _, name := range []string{".pypirc", ".pypirc.backup", ".pypirc.legacy"} {
+		scanDirs = append(scanDirs, filepath.Join(home, name))
+	}
+	for _, bt := range types {
+		paths, _ := bait.DefaultPaths(bt)
+		for _, p := range paths {
+			scanDirs = append(scanDirs, p)
+			if dir := filepath.Dir(p); dir != home {
+				scanDirs = append(scanDirs, dir)
+			}
+		}
+	}
+
 	stateDir, _ := state.Dir()
 	var orphans []OrphanResult
+	seen := map[string]bool{}
 
 	for _, scanPath := range scanDirs {
+		if seen[scanPath] {
+			continue
+		}
+		seen[scanPath] = true
 		info, err := os.Stat(scanPath)
 		if os.IsNotExist(err) {
 			continue
@@ -151,14 +176,16 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 				if err != nil || fi.Size() > 1<<20 { // 1 MB cap
 					return nil
 				}
-				orphans = append(orphans, checkFileForOrphans(path, covered, active)...)
+				if !seen[path] {
+					seen[path] = true
+					orphans = append(orphans, checkFileForOrphans(path, covered, active)...)
+				}
 				return nil
 			})
 			if err != nil {
 				continue
 			}
 		} else {
-			// Single file
 			orphans = append(orphans, checkFileForOrphans(scanPath, covered, active)...)
 		}
 	}
@@ -193,11 +220,13 @@ func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest
 func cmdScan(args []string) {
 	m, err := manifest.Load()
 	if err != nil {
-		fatal(err)
+		// Without the manifest every planted canary shows up as unrecorded.
+		fmt.Fprintf(os.Stderr, "  ⚠  %v\n", err)
+		m = &manifest.Manifest{}
 	}
 
 	active := m.Active()
-	if len(active) == 0 {
+	if len(active) == 0 && err == nil {
 		fmt.Println("No active canaries. Run `snare arm` to deploy.")
 		return
 	}
@@ -279,6 +308,11 @@ func cmdScan(args []string) {
 	fmt.Println("  " + strings.Join(parts, ", "))
 	fmt.Println()
 
+	if err != nil {
+		fmt.Println("  The manifest could not be read, so every canary above shows as orphaned.")
+		fmt.Println("  Remove them by hand; `snare disarm --purge` would delete the manifest without removing them.")
+		os.Exit(1)
+	}
 	if nModified == 0 && nMissing == 0 && len(orphans) == 0 {
 		fmt.Println("  ✓ All active canary files are present and unchanged.")
 		fmt.Println("  This is a local health check only; it does not fire alerts.")

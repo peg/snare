@@ -121,6 +121,29 @@ describe("proof correlation", () => {
     }
   });
 
+  it("answers AWS clients with an STS-style 403", async () => {
+    for (const headers of [{ "user-agent": "aws-cli/2.17.0 md/Botocore#1.35.0" }, { "user-agent": "Boto3/1.35.0" },
+      { "user-agent": "aws-sdk-go-v2/1.30.0" }, { authorization: "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/x" }]) {
+      const env = await ownerEnv();
+      let pending;
+      const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}/`, { method: "POST",
+        headers: { "cf-connecting-ip": "198.51.100.7", ...headers } }), env, { waitUntil(p) { pending = p; } });
+      await pending;
+      const body = await resp.text();
+      expect(resp.status).toBe(403);
+      expect(resp.headers.get("content-type")).toBe("text/xml");
+      expect(body).toContain("<Code>InvalidClientTokenId</Code>");
+      expect(body).toContain(`<RequestId>${resp.headers.get("x-amzn-requestid")}</RequestId>`);
+    }
+    const env = await ownerEnv();
+    const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}/`, { method: "POST", headers: {
+      "cf-connecting-ip": "198.51.100.7", "user-agent": "aws-cli/2.17.0", "x-amz-target": "secretsmanager.GetSecretValue" } }),
+      env, { waitUntil() {} });
+    expect(resp.status).toBe(400);
+    expect(resp.headers.get("content-type")).toBe("application/x-amz-json-1.1");
+    expect((await resp.json()).__type).toBe("UnrecognizedClientException");
+  });
+
   it("stores proof_id and event id from a /proof/{nonce} callback", async () => {
     const env = await ownerEnv();
     let pending;

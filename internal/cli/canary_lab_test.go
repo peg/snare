@@ -3,7 +3,6 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -292,16 +291,12 @@ func localOnlyEnv(home string) map[string]string {
 
 func loadManifestForHome(t *testing.T, home string) manifest.Manifest {
 	t.Helper()
-	path := filepath.Join(home, "state", "manifest.json")
-	data, err := os.ReadFile(path)
+	t.Setenv("SNARE_HOME", filepath.Join(home, "state"))
+	m, err := manifest.Load()
 	if err != nil {
-		t.Fatalf("ReadFile manifest: %v", err)
+		t.Fatalf("Load manifest: %v", err)
 	}
-	var m manifest.Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatalf("Unmarshal manifest: %v", err)
-	}
-	return m
+	return *m
 }
 
 func mustLatestActiveCanaryByType(t *testing.T, m manifest.Manifest, canaryType string) manifest.Canary {
