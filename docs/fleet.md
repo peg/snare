@@ -35,6 +35,8 @@ The hosted receiver limits each source IP to a few enrollments a minute. Behind 
 
 Run `snare arm` as the account that should be protected, never as root for someone else: canaries go into that account's home directory.
 
+Unattended runs pick the state folder themselves, under the account's config directory (`$XDG_CONFIG_HOME` or `~/.config` on Linux), and later runs find it again. Run every snare command with the same `HOME` and `XDG_CONFIG_HOME` the arm used. Only set `SNARE_HOME` if you want the folder elsewhere, and then set it for every later command, including `disarm`.
+
 ## Ansible
 
 The role in [`deploy/ansible/snare`](../deploy/ansible/snare) installs a pinned release, verifies its checksum, and arms each listed account.
