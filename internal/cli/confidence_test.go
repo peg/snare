@@ -116,6 +116,12 @@ func (f *fakeSnareAPI) Expire(tokenID string) {
 	}
 }
 
+func (f *fakeSnareAPI) SetRegisterMisses(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.registerMisses = n
+}
+
 func (f *fakeSnareAPI) TokenCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1320,14 +1326,14 @@ func TestArmExitsNonZeroWhenRegistrationFails(t *testing.T) {
 	if _, _, code := runSnareWithEnv(t, home, env, "arm", "--dry-run"); code != 0 {
 		t.Fatalf("dry-run exit %d", code)
 	}
-	api.registerMisses = 1000
+	api.SetRegisterMisses(1000)
 
 	stdout, stderr, code := runSnareWithEnv(t, home, env, "arm")
 	if code == 0 {
 		t.Fatalf("arm should fail when registrations fail:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
 
-	api.registerMisses = 0
+	api.SetRegisterMisses(0)
 	stdout, stderr, code = runSnareWithEnv(t, home, env, "arm")
 	if code != 0 || api.TokenCount() < 5 {
 		t.Fatalf("re-arm should register the earlier canaries (exit %d, %d tokens):\nstdout:\n%s\nstderr:\n%s", code, api.TokenCount(), stdout, stderr)
