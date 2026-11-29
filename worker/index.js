@@ -71,7 +71,7 @@ const DEFAULT_TYPE = { emoji: "🪤", color: 0xB2121A, name: "Canary" };
 
 const NOTICES = { revoked: "canary revoked", destination_changed: "canary alert destination changed",
   secret_rotated: "canary device secret rotated" };
-const COALESCED = "Further changes from this device within 60s are not alerted separately.";
+const COALESCED = "Further changes to this destination within 60s are not alerted separately.";
 const noticeText = event => NOTICES[event.notice] || "canary fired";
 const noticeEmoji = (event, type) => event.notice ? "⚠️" : type.emoji;
 
@@ -513,8 +513,8 @@ async function handleRevoke(request, env, ctx) {
 
 // Management calls authenticate with the device secret from config.json, so a
 // process that read that file could silence a canary. Tell the previous
-// destinations. Coalescing is per device and destination, so changes routed
-// to a decoy webhook cannot consume the slot of a real one.
+// destinations. Coalescing is per destination, so changes routed to a decoy
+// webhook cannot consume the slot of a real one.
 async function sendTamperAlert(request, env, ctx, records, notice, newWebhookURL) {
   try {
     const targets = new Map();
@@ -531,7 +531,7 @@ async function sendTamperAlert(request, env, ctx, records, notice, newWebhookURL
     const sends = [];
     for (const [url, [token, record]] of targets) {
       try {
-        await enforceRateLimit(env, "NOTIFICATION_RATE_LIMITER", `tamper:${record.device_id}:${(await destinationIdentity(url)).slice(7, 23)}`);
+        await enforceRateLimit(env, "NOTIFICATION_RATE_LIMITER", `tamper:${(await destinationIdentity(url)).slice(7, 23)}`);
       } catch (error) {
         if (error?.status === 429) continue;
         console.error("TAMPER_ALERT_FAILED reason=limiter_unavailable");

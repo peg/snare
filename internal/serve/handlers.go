@@ -347,8 +347,9 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 // sendTamperAlert tells the previous destinations of regs that they were
 // revoked, redirected or had their device secret rotated. Management calls
 // authenticate with the device secret stored in config.json, so whoever reads
-// that file could otherwise silence a canary. Coalescing is per device and
-// destination, so changes routed to a decoy webhook cannot hide real ones.
+// that file could otherwise silence a canary. Coalescing is per destination,
+// so changes routed to a decoy webhook cannot hide real ones. At most 10
+// destinations are alerted per call, in the order of regs.
 func (s *Server) sendTamperAlert(r *http.Request, regs []*tokenReg, notice, newWebhookURL string) {
 	now := time.Now().UTC()
 	newHost := ""
@@ -380,11 +381,10 @@ func (s *Server) sendTamperAlert(r *http.Request, regs []*tokenReg, notice, newW
 		if dest == "" || dest == "use-global" {
 			dest = s.cfg.WebhookURL
 		}
-		key := reg.DeviceID + "\x00" + dest
-		if _, recent := s.tamperSent[key]; dest == "" || recent {
+		if _, recent := s.tamperSent[dest]; dest == "" || recent || len(targets) >= 10 {
 			continue
 		}
-		s.tamperSent[key] = now
+		s.tamperSent[dest] = now
 		targets = append(targets, target{dest, reg})
 	}
 	s.tamperMu.Unlock()

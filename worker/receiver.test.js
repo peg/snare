@@ -202,6 +202,23 @@ describe("integrated receiver admission and evidence", () => {
     expect(db.count("delivery_attempts")).toBe(0);
   });
 
+  it("coalesces tamper alerts per destination across devices", async () => {
+    const { env } = fixture();
+    const seen = new Set();
+    env.NOTIFICATION_RATE_LIMITER.limit.mockImplementation(async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }));
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    const otherSecret = `${SECRET}-other`;
+    const other = await enroll(env, otherSecret);
+    const second = "receiver-token-87654321";
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, other, { token_id: second }, otherSecret)).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: TOKEN, device_id: owner }))).status).toBe(200);
+    expect((await invoke(env, api("revoke", { token_id: second, device_id: other }, otherSecret))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect([...seen].every(key => /^tamper:[0-9a-f]{16}$/.test(key))).toBe(true);
+  });
+
   it("sends tamper alerts when the notification limiter is unavailable", async () => {
     const { env } = fixture();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});

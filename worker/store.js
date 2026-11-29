@@ -163,7 +163,7 @@ export class D1Store {
 
   async activeTokens(deviceId, limit = 100) {
     const { results } = await this.statement(`SELECT * FROM tokens WHERE device_id = ? AND revoked = 0
-      ORDER BY registered_at, token LIMIT ?`, deviceId, limit).all();
+      ORDER BY webhook_url <> 'use-global', registered_at, token LIMIT ?`, deviceId, limit).all();
     return results.map(row => ({ ...row, revoked: false }));
   }
 

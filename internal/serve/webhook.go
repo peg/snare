@@ -395,7 +395,7 @@ var notices = map[string]string{
 	"secret_rotated":      "canary device secret rotated",
 }
 
-const coalescedNote = "Further changes from this device within 60s are not alerted separately."
+const coalescedNote = "Further changes to this destination within 60s are not alerted separately."
 
 func noticeText(e event) string {
 	if t, ok := notices[e.Notice]; ok {

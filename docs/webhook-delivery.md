@@ -11,6 +11,10 @@ become active only after the separate D1 migration and binding change described
 in [the activation guide](receiver-activation.md). KV mode is best effort and
 cannot provide atomic first ownership claims or exact persistent quotas.
 
+Tamper notices (a token revoked or redirected, or the device secret rotated) go
+to the previous webhooks as a single best-effort attempt, not through the
+outbox, coalesced to one per destination per minute.
+
 ## Two delivery modes
 
 D1 without a Queue binding sends from the outbox after ingestion and retries

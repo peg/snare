@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -1233,5 +1234,74 @@ func TestTamperAlertOnSecretRotationAndDeliveryFailure(t *testing.T) {
 	}
 	if !strings.Contains(logs, "TAMPER_ALERT_FAILED reason=delivery") {
 		t.Fatalf("delivery failure not logged: %s", logs)
+	}
+}
+
+func TestTamperRotationCapsDestinationsAndKeepsOrder(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	s.cfg.WebhookURL = "https://hooks.slack.com/services/GLOBAL"
+	reg := func(token, hook string) {
+		t.Helper()
+		body := `{"token_id":"` + token + `","device_id":"dev-tamper-002","webhook_url":"` + hook + `","canary_type":"aws","label":"x"}`
+		if code := call(s.handleRegister, body); code != http.StatusOK {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	for i := 0; i < 12; i++ {
+		reg(fmt.Sprintf("tamper-cap-%05d", i), fmt.Sprintf("https://discord.com/api/webhooks/%d/x", i))
+	}
+	reg("tamper-cap-global", "use-global")
+	rt.urls, rt.bodies = nil, nil
+	// An unchanged re-register must not move a token to the end of the order.
+	if _, err := s.db.db.Exec(`UPDATE tokens SET registered_at = '2020-01-01T00:00:00Z' WHERE token_id = 'tamper-cap-00011'`); err != nil {
+		t.Fatal(err)
+	}
+	reg("tamper-cap-00011", "https://discord.com/api/webhooks/11/x")
+	if code := call(s.handleRotate, `{"device_id":"dev-tamper-002","new_secret":"newsecret0000000000000000000000000003"}`); code != http.StatusOK {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(rt.urls) != 10 || rt.urls[0] != s.cfg.WebhookURL || rt.urls[1] != "https://discord.com/api/webhooks/11/x" {
+		t.Fatalf("unexpected rotation fan-out: %v", rt.urls)
+	}
+}
+
+func TestTamperCoalescesPerDestinationAcrossDevices(t *testing.T) {
+	s, rt, call := tamperFixture(t)
+	if err := s.db.createDevice("dev-tamper-003", "tampersecret00000000000000000003"); err != nil {
+		t.Fatal(err)
+	}
+	const hook = "https://hooks.slack.com/services/SHARED"
+	for _, reg := range []tokenReg{{TokenID: "tamper-shared-01", DeviceID: "dev-tamper-002"}, {TokenID: "tamper-shared-02", DeviceID: "dev-tamper-003"}} {
+		reg.WebhookURL, reg.CanaryType, reg.RegisteredAt = hook, "aws", "2026-01-01T00:00:00Z"
+		if err := s.db.upsertToken(reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(s.handleRevoke, `{"token_id":"tamper-shared-01","device_id":"dev-tamper-002"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/revoke", strings.NewReader(`{"token_id":"tamper-shared-02","device_id":"dev-tamper-003"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer tampersecret00000000000000000003")
+	rr := httptest.NewRecorder()
+	s.handleRevoke(rr, req)
+	if rr.Code != http.StatusOK || len(rt.urls) != 1 {
+		t.Fatalf("expected one alert per destination, got %d (status %d)", len(rt.urls), rr.Code)
+	}
+}
+
+func TestDeviceTokensRequiresOwnership(t *testing.T) {
+	s, _, _ := tamperFixture(t)
+	if err := s.db.createDevice("dev-tamper-004", "tampersecret00000000000000000004"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.upsertToken(tokenReg{TokenID: "tamper-owned-001", DeviceID: "dev-tamper-002", WebhookURL: "use-global", RegisteredAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.db.Exec(`PRAGMA foreign_keys = OFF; UPDATE tokens SET device_id = 'dev-tamper-004' WHERE token_id = 'tamper-owned-001'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"dev-tamper-002", "dev-tamper-004"} {
+		if regs, err := s.db.deviceTokens(id); err != nil || len(regs) != 0 {
+			t.Fatalf("%s: got %v, %v", id, regs, err)
+		}
 	}
 }

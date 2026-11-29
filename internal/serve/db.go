@@ -207,7 +207,9 @@ func (d *DB) upsertToken(t tokenReg) error {
 			webhook_url   = excluded.webhook_url,
 			canary_type   = excluded.canary_type,
 			label         = excluded.label,
-			registered_at = excluded.registered_at
+			registered_at = CASE WHEN tokens.webhook_url IS excluded.webhook_url
+				AND tokens.canary_type IS excluded.canary_type AND tokens.label IS excluded.label
+				THEN tokens.registered_at ELSE excluded.registered_at END
 		WHERE tokens.device_id = excluded.device_id
 	`, t.TokenID, t.DeviceID, t.WebhookURL, t.CanaryType, t.Label, t.RegisteredAt)
 	if err != nil {
@@ -249,11 +251,14 @@ func (d *DB) getToken(tokenID string) (*tokenReg, error) {
 	return &t, nil
 }
 
-// deviceTokens returns a device's active registrations, oldest first.
+// deviceTokens returns a device's active registrations, global-webhook
+// routes first, then oldest first.
 func (d *DB) deviceTokens(deviceID string) ([]*tokenReg, error) {
 	rows, err := d.db.Query(`
-		SELECT token_id, device_id, COALESCE(webhook_url,''), COALESCE(canary_type,''), COALESCE(label,''), registered_at
-		FROM tokens WHERE device_id = ? ORDER BY registered_at, token_id LIMIT 100`, deviceID)
+		SELECT t.token_id, t.device_id, COALESCE(t.webhook_url,''), COALESCE(t.canary_type,''), COALESCE(t.label,''), t.registered_at
+		FROM tokens t JOIN token_owners o ON o.token_id = t.token_id AND o.device_id = t.device_id
+		WHERE t.device_id = ?
+		ORDER BY COALESCE(t.webhook_url,'') NOT IN ('', 'use-global'), t.registered_at, t.token_id LIMIT 100`, deviceID)
 	if err != nil {
 		return nil, err
 	}
