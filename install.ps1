@@ -15,7 +15,7 @@
   $dir = if ($env:SNARE_INSTALL_DIR) { $env:SNARE_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\snare' }
   $dir = [IO.Path]::GetFullPath($dir)
 
-  $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+  $tag = if ($env:SNARE_VERSION) { $env:SNARE_VERSION } else { (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name }
   if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Unexpected release tag: $tag" }
 
   $zip = "snare_windows_$arch.zip"
