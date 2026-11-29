@@ -1040,7 +1040,7 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg"))
-	t.Setenv("APPDATA", filepath.Join(home, "cfg"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "cfg"))
 	t.Setenv("SNARE_HOME", "")
 	dir := filepath.Join(home, ".aws")
 	if err := os.MkdirAll(dir, 0700); err != nil {

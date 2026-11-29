@@ -219,7 +219,14 @@ func TestCmdConfigShow(t *testing.T) {
 }
 
 func defaultStateEnv(home string) map[string]string {
-	return map[string]string{"SNARE_HOME": "", "XDG_CONFIG_HOME": filepath.Join(home, ".config")}
+	return map[string]string{"SNARE_HOME": "", "XDG_CONFIG_HOME": configRoot(home), "LOCALAPPDATA": configRoot(home)}
+}
+
+func configRoot(home string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support")
+	}
+	return filepath.Join(home, ".config")
 }
 
 func TestReadOnlyCommandsCreateNoState(t *testing.T) {
@@ -238,12 +245,12 @@ func TestLegacyStateMigratesAndPurgeRemovesIt(t *testing.T) {
 	if err := os.MkdirAll(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "config.json"), []byte(`{"device_id":"dev-1","callback_base":"https://snare.sh/c"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(legacy, "config.json"), []byte(`{"device_id":"dev-1","device_secret":"s","callback_base":"https://snare.sh/c"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	env := defaultStateEnv(home)
 	stdout, stderr, code := runSnareWithEnv(t, home, env, "status")
-	if code != 0 || !strings.Contains(stderr, "moved state from "+legacy) || !strings.Contains(stdout, "State folder: "+filepath.Join(home, ".config")) {
+	if code != 0 || !strings.Contains(stderr, "moved state from "+legacy) || !strings.Contains(stdout, "State folder: "+configRoot(home)) {
 		t.Fatalf("status: exit %d\n%s%s", code, stdout, stderr)
 	}
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
@@ -253,7 +260,7 @@ func TestLegacyStateMigratesAndPurgeRemovesIt(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("disarm --purge: exit %d\n%s%s", code, stdout, stderr)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(home, ".config")); len(entries) != 0 {
+	if entries, _ := os.ReadDir(configRoot(home)); len(entries) != 0 {
 		t.Fatalf("purge left state behind: %v\n%s", entries, stdout)
 	}
 }

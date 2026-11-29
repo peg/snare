@@ -13,8 +13,8 @@ func TestPromptStateDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg"))
-	t.Setenv("APPDATA", filepath.Join(home, "cfg"))
-	root, err := os.UserConfigDir()
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "cfg"))
+	root, err := state.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,6 +25,10 @@ func TestPromptStateDir(t *testing.T) {
 		"~/elsewhere\n": filepath.Join(home, "elsewhere"),
 		"../up\n":       "error",
 		".hidden\n":     "error",
+		"9\n":           "error",
+		"0\n":           "error",
+		"~\n":           "error",
+		"~/\n":          "error",
 	} {
 		r, w, err := os.Pipe()
 		if err != nil {

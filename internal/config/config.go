@@ -6,10 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,7 +16,6 @@ import (
 	"time"
 
 	"github.com/peg/snare/internal/bait"
-	"github.com/peg/snare/internal/manifest"
 	"github.com/peg/snare/internal/state"
 )
 
@@ -156,26 +153,7 @@ func (c *Config) Save() error {
 		return err
 	}
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	return ensureManifest(filepath.Dir(path))
-}
-
-// ensureManifest completes the files that let snare find its state folder.
-func ensureManifest(dir string) error {
-	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	m, err := manifest.Load()
-	if err != nil {
-		return err
-	}
-	return m.Save()
+	return state.WriteFile(path, data)
 }
 
 // CallbackURL returns the full callback URL for a given token ID.

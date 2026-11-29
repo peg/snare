@@ -68,12 +68,7 @@ func Load() (*Manifest, error) {
 
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		m := &Manifest{Version: currentVersion}
-		if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
-			// The manifest is part of how snare recognizes its state folder.
-			_ = m.Save()
-		}
-		return m, nil
+		return &Manifest{Version: currentVersion}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -105,12 +100,7 @@ func (m *Manifest) Save() error {
 		return err
 	}
 
-	// Write to temp file in same directory, then rename (atomic on same fs)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return state.WriteFile(path, data)
 }
 
 // AddPending writes a canary in pending state before bait is written to disk.

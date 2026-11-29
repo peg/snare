@@ -254,7 +254,7 @@ Callback handlers never read request bodies. A tripped canary can carry real cre
 
 Stored evidence: token, device and event IDs, timestamp, IP, user agent, method, path, city and country, ASN, optional bot score, bounded SDK header hints, classification and suppression status, and proof correlation when present. Delivery state and registration metadata are stored separately. This metadata can be sensitive even without bodies.
 
-Local state lives in a folder with a bland name under your user config directory (`~/.config`, `~/Library/Application Support` or `%APPDATA%`); `snare config` prints it. Choose it at the first `snare arm`, with `--state-dir`, or with `SNARE_HOME`. The manifest there (mode 0600) is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
+Local state lives in a folder with a plain name under your user config directory (`~/.config`, `~/Library/Application Support` or `%LOCALAPPDATA%`); `snare config` prints it. Choose it at the first `snare arm`, with `--state-dir`, or with `SNARE_HOME`. The suggested names are public, so this only keeps a casual directory listing from naming snare. The manifest there (mode 0600) is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
 
 ---
 

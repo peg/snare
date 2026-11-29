@@ -29,7 +29,7 @@ internal/state/            locates the state folder
 internal/token/            crypto/rand key generation per canary type
 ```
 
-**Local state** (a folder under the user config directory, mode 0700; `snare config` prints it). Each install picks a bland name at first `snare arm` or `snare init`, or uses `--state-dir` or `SNARE_HOME`. No pointer file is kept: snare finds the folder by scanning the config directory for a private folder holding its `config.json` and `manifest.json`. An older `~/.snare` is moved there on first run:
+**Local state** (a folder under the user config directory, `%LOCALAPPDATA%` on Windows, mode 0700; `snare config` prints it). Each install picks a plain name at first `snare arm` or `snare init`, or uses `--state-dir` or `SNARE_HOME`. No pointer file is kept: snare scans the config directory for a folder holding a `config.json` with a device ID and secret. On Unix that folder must be a real directory owned by the user with mode 0700; snare stops with an error if a suggested name or `~/.snare` holds snare state that fails this, or if more than one folder matches. Owner and mode checks are Unix-only. Any command, read-only ones included, moves an older `~/.snare` there by rename, keeping `~/.snare` if the rename fails; read-only commands never create a new folder:
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
 - `manifest.json` — active canaries: path, mode, content hash, callback URL, timestamps (0600)
 

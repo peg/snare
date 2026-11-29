@@ -1,13 +1,13 @@
 // Package state locates the directory that holds snare's config, manifest
-// and backups. Each install uses a bland folder name so a directory listing
-// does not reveal that the credentials on this machine are canaries.
+// and backups. Each install uses a bland folder name so a casual directory
+// listing does not name snare; the names are public, so this is not a secret.
 //
 // No pointer file is kept: the folder is found by scanning the user config
-// directory for one that carries snare's files, or by SNARE_HOME.
+// directory for one that carries snare's config, or by SNARE_HOME. Owner and
+// mode checks apply on Unix only.
 package state
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,11 +17,13 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
 
-// Names are the suggested folder names under os.UserConfigDir.
+// Names are the suggested folder names under Root.
 var Names = []string{"hostprofile", "sessionprefs", "shellstate", "termprefs", "devprefs", "cfgstate", "localprefs", "userstate"}
 
 var (
@@ -29,6 +31,17 @@ var (
 	chosen = map[string]string{}
 	rename = os.Rename
 )
+
+// Root is the directory scanned for the state folder: %LOCALAPPDATA% on
+// Windows, os.UserConfigDir elsewhere.
+func Root() (string, error) {
+	if runtime.GOOS == "windows" {
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			return d, nil
+		}
+	}
+	return os.UserConfigDir()
+}
 
 // Dir returns the state directory, or "" when this machine has none.
 func Dir() (string, error) { return resolve(false) }
@@ -46,7 +59,7 @@ func resolve(create bool) (string, error) {
 		}
 		return d, nil
 	}
-	root, err := os.UserConfigDir()
+	root, err := Root()
 	if err != nil {
 		return "", err
 	}
@@ -61,18 +74,25 @@ func resolve(create bool) (string, error) {
 		}
 		return d, nil
 	}
-	if d := find(root); d != "" {
-		return d, nil
+	if d, err := find(root); d != "" || err != nil {
+		return d, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
 	legacy := filepath.Join(home, ".snare")
+	if err := private(legacy); err != nil {
+		return "", err
+	}
 	if fi, err := os.Lstat(legacy); err == nil && fi.IsDir() {
+		if hasConfig(legacy) && !signed(legacy) {
+			// An old config gains its device secret on the next load; move it after.
+			return legacy, nil
+		}
 		d, err := migrate(root, legacy)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "snare: could not move %s: %v\n", legacy, err)
+			fmt.Fprintf(os.Stderr, "snare: could not move %s: %v; still using it\n", legacy, err)
 			return legacy, nil
 		}
 		chosen[root] = d
@@ -90,10 +110,10 @@ func resolve(create bool) (string, error) {
 	return d, nil
 }
 
-// Free returns the config directory, the suggested names that do not exist
-// there yet, and a random index into them to offer as the default.
+// Free returns Root, the suggested names that do not exist there yet, and a
+// random index into them to offer as the default.
 func Free() (root string, names []string, def int, err error) {
-	if root, err = os.UserConfigDir(); err != nil {
+	if root, err = Root(); err != nil {
 		return "", nil, 0, err
 	}
 	for _, n := range candidates() {
@@ -120,7 +140,7 @@ func Select(dir string) (string, error) {
 	if err := check(d); err != nil {
 		return "", err
 	}
-	root, err := os.UserConfigDir()
+	root, err := Root()
 	if err != nil {
 		return "", err
 	}
@@ -132,61 +152,103 @@ func Select(dir string) (string, error) {
 
 // Discoverable reports whether dir is found without SNARE_HOME.
 func Discoverable(dir string) bool {
-	root, err := os.UserConfigDir()
-	return err == nil && filepath.Dir(dir) == filepath.Clean(root)
+	root, err := Root()
+	return err == nil && filepath.Dir(dir) == filepath.Clean(root) && !strings.HasPrefix(filepath.Base(dir), ".")
 }
 
-func find(root string) string {
+// find returns the one folder in root holding snare state. It fails closed
+// when several do, or when a suggested name holds a snare config that is
+// unsafe to use, rather than starting over beside it.
+func find(root string) (string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return ""
+		return "", nil
 	}
+	var found []string
 	for _, e := range entries {
-		if d := filepath.Join(root, e.Name()); !strings.HasPrefix(e.Name(), ".") && ours(d) {
-			return d
+		n := e.Name()
+		d := filepath.Join(root, n)
+		if strings.HasPrefix(n, ".") || !hasConfig(d) {
+			continue
+		}
+		err := private(d)
+		if err == nil && !signed(d) {
+			err = fmt.Errorf("%s holds an old snare config without a device secret; run SNARE_HOME=%s snare config once to upgrade it", d, d)
+		}
+		if err == nil {
+			found = append(found, d)
+		} else if suggested(n) {
+			return "", err
 		}
 	}
-	return ""
+	switch len(found) {
+	case 0:
+		return "", nil
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("several snare state folders found (%s); set SNARE_HOME to the one to keep and remove the others", strings.Join(found, ", "))
 }
 
-// ours trusts a folder only if it is a private directory of this user that
-// holds snare's files, since real tools may use similar names.
-func ours(d string) bool {
+func suggested(n string) bool {
+	base, suffix, _ := strings.Cut(n, "-")
+	if _, err := hex.DecodeString(suffix); err != nil || len(suffix) > 4 {
+		return false
+	}
+	return slices.Contains(Names, base)
+}
+
+// private fails when d holds snare state but is not a private directory of
+// this user.
+func private(d string) error {
+	if !hasConfig(d) {
+		return nil
+	}
 	fi, err := os.Lstat(d)
-	return err == nil && fi.IsDir() && ownedByMe(fi) && (!checkPerm || fi.Mode().Perm() == 0700) && signed(d)
+	if err != nil {
+		return err
+	}
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symlink to snare state; replace it with the real folder or set SNARE_HOME", d)
+	case !ownedByMe(fi):
+		return fmt.Errorf("%s holds snare state but belongs to another user; remove it or set SNARE_HOME", d)
+	case checkPerm && fi.Mode().Perm() != 0700:
+		return fmt.Errorf("%s holds snare state but is mode %o; run chmod 700 %s", d, fi.Mode().Perm(), d)
+	}
+	return nil
+}
+
+func readConfig(d string) (id, secret string) {
+	p := filepath.Join(d, "config.json")
+	if !regular(p) {
+		return "", ""
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", ""
+	}
+	var c struct {
+		DeviceID     string `json:"device_id"`
+		DeviceSecret string `json:"device_secret"`
+	}
+	if json.Unmarshal(data, &c) != nil {
+		return "", ""
+	}
+	return c.DeviceID, c.DeviceSecret
+}
+
+func hasConfig(d string) bool {
+	id, _ := readConfig(d)
+	return id != "" || regular(filepath.Join(d, "serve", "snare.db"))
 }
 
 func signed(d string) bool {
 	if regular(filepath.Join(d, "serve", "snare.db")) {
 		return true
 	}
-	if !regular(filepath.Join(d, "manifest.json")) {
-		return false
-	}
-	data, err := os.ReadFile(filepath.Join(d, "config.json"))
-	if err != nil {
-		return false
-	}
-	var c struct {
-		DeviceID string `json:"device_id"`
-	}
-	return json.Unmarshal(data, &c) == nil && c.DeviceID != ""
-}
-
-var known = map[string]bool{"config.json": true, "config.json.tmp": true, "manifest.json": true, "manifest.json.tmp": true, "backups": true, "serve": true}
-
-// onlyOurs reports whether d is empty or holds nothing but snare's files.
-func onlyOurs(d string) bool {
-	entries, err := os.ReadDir(d)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if !known[e.Name()] {
-			return false
-		}
-	}
-	return true
+	id, secret := readConfig(d)
+	return id != "" && secret != ""
 }
 
 func regular(p string) bool {
@@ -194,8 +256,25 @@ func regular(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+var known = []string{"config.json", "manifest.json", "backups", "serve"}
+
+// onlyOurs reports whether d holds nothing but snare's files.
+func onlyOurs(d string) bool {
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !slices.Contains(known, e.Name()) && !strings.HasSuffix(e.Name(), ".tmp") {
+			return false
+		}
+	}
+	return true
+}
+
 // check refuses an explicit state path that is a symlink, belongs to someone
-// else, or holds files that are not snare's.
+// else, is not private, or holds files that are not snare's. An empty folder
+// of this user is made private.
 func check(d string) error {
 	fi, err := os.Lstat(d)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -211,10 +290,15 @@ func check(d string) error {
 		return fmt.Errorf("%s exists and is not a directory", d)
 	case !ownedByMe(fi):
 		return fmt.Errorf("%s is owned by another user; refusing to use it", d)
-	case signed(d) || onlyOurs(d):
+	case !signed(d) && !onlyOurs(d):
+		return fmt.Errorf("%s already exists and is not a snare state folder; choose another", d)
+	case !checkPerm || fi.Mode().Perm() == 0700:
 		return nil
 	}
-	return fmt.Errorf("%s already exists and is not a snare state folder; choose another", d)
+	if entries, err := os.ReadDir(d); err != nil || len(entries) > 0 {
+		return fmt.Errorf("%s is mode %o; run chmod 700 %s", d, fi.Mode().Perm(), d)
+	}
+	return os.Chmod(d, 0700)
 }
 
 func makeDir(d string) error {
@@ -232,7 +316,7 @@ func makeDir(d string) error {
 
 // candidates lists the names in random order, then suffixed fallbacks.
 func candidates() []string {
-	n := append([]string(nil), Names...)
+	n := slices.Clone(Names)
 	for i := len(n) - 1; i > 0; i-- {
 		j := randInt(i + 1)
 		n[i], n[j] = n[j], n[i]
@@ -271,82 +355,43 @@ func reserve(root string) (string, error) {
 	return "", fmt.Errorf("no free folder name in %s; set SNARE_HOME", root)
 }
 
-// migrate moves legacy into a newly reserved folder. Without a rename it
-// copies into a hidden temporary folder, which discovery skips, verifies the
-// copy, renames it into place and only then removes legacy.
+// migrate renames legacy to a free name in root.
 func migrate(root, legacy string) (string, error) {
-	d, err := reserve(root)
-	if err != nil {
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
 	}
-	if rename(legacy, d) == nil {
-		return d, os.Chmod(d, 0700)
-	}
-	if err := os.Remove(d); err != nil {
-		return "", err
-	}
-	tmp, err := os.MkdirTemp(root, ".partial-")
-	if err != nil {
-		return "", err
-	}
-	err = filepath.WalkDir(legacy, func(p string, e fs.DirEntry, err error) error {
-		if err != nil || p == legacy {
-			return err
+	for _, n := range candidates() {
+		d := filepath.Join(root, n)
+		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		rel, err := filepath.Rel(legacy, p)
-		if err != nil {
-			return err
+		if err := rename(legacy, d); err != nil {
+			return "", err
 		}
-		return copyEntry(p, filepath.Join(tmp, rel))
-	})
-	if err == nil {
-		err = os.Rename(tmp, d)
+		if err := os.Chmod(d, 0700); err != nil {
+			fmt.Fprintf(os.Stderr, "snare: could not make %s private: %v\n", d, err)
+		}
+		return d, nil
 	}
-	if err != nil {
-		_ = os.RemoveAll(tmp)
-		return "", err
-	}
-	if err := os.RemoveAll(legacy); err != nil {
-		fmt.Fprintf(os.Stderr, "snare: copied state to %s; remove %s yourself: %v\n", d, legacy, err)
-	}
-	return d, nil
+	return "", fmt.Errorf("no free folder name in %s", root)
 }
 
-func copyEntry(src, dst string) error {
-	info, err := os.Lstat(src)
+// WriteFile atomically replaces path with data (mode 0600) through a fresh
+// temp file, never one that could have been planted under a predictable name.
+func WriteFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	mode := info.Mode().Perm()
-	switch {
-	case info.IsDir():
-		if err := os.Mkdir(dst, mode); err != nil {
-			return err
-		}
-		return os.Chmod(dst, mode)
-	case info.Mode().IsRegular():
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(data)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return err
-		}
-		if err := os.Chmod(dst, mode); err != nil {
-			return err
-		}
-		if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
-			return fmt.Errorf("copy of %s does not match", src)
-		}
-		return nil
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return fmt.Errorf("unexpected file type at %s", src)
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }

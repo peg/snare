@@ -20,7 +20,8 @@ func prepareStateDir(args []string) {
 		fatal(err)
 	}
 	if cur != "" {
-		if want != "" && filepath.Clean(want) != filepath.Clean(cur) {
+		abs, _ := filepath.Abs(want)
+		if curAbs, _ := filepath.Abs(cur); want != "" && abs != curAbs {
 			fatal(fmt.Errorf("state already lives in %s", cur))
 		}
 		return
@@ -59,18 +60,21 @@ func promptStateDir() (string, error) {
 	fmt.Printf("\n  Enter a number, another folder name, or a full path [%d]: ", def+1)
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	line = strings.TrimSpace(line)
-	if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(names) {
+	if n, err := strconv.Atoi(line); err == nil {
+		if n < 1 || n > len(names) {
+			return "", fmt.Errorf("choose a number from 1 to %d", len(names))
+		}
 		return filepath.Join(root, names[n-1]), nil
 	}
 	switch {
 	case line == "":
 		return filepath.Join(root, names[def]), nil
-	case line == "~" || strings.HasPrefix(line, "~/"):
+	case strings.HasPrefix(line, "~/") && len(line) > 2:
 		home, err := os.UserHomeDir()
-		return filepath.Join(home, line[1:]), err
+		return filepath.Join(home, line[2:]), err
 	case filepath.IsAbs(line):
 		return line, nil
-	case strings.HasPrefix(line, ".") || strings.ContainsAny(line, `/\:`):
+	case strings.HasPrefix(line, ".") || strings.HasPrefix(line, "~") || strings.ContainsAny(line, `/\:`):
 		return "", fmt.Errorf("invalid folder name %q", line)
 	}
 	return filepath.Join(root, line), nil

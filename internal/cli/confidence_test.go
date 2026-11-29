@@ -1294,12 +1294,12 @@ func TestInitStateDir(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("init: exit %d\n%s%s", code, stdout, stderr)
 	}
-	entries, _ := os.ReadDir(filepath.Join(home, ".config"))
+	entries, _ := os.ReadDir(configRoot(home))
 	if len(entries) != 1 {
 		t.Fatalf("init made %v, want one state folder", entries)
 	}
 	stdout, _, _ = runSnareWithEnv(t, home, env, "config")
-	if !strings.Contains(stdout, "State folder:  "+filepath.Join(home, ".config", entries[0].Name())) {
+	if !strings.Contains(stdout, "State folder:  "+filepath.Join(configRoot(home), entries[0].Name())) {
 		t.Fatalf("config did not find the new folder:\n%s", stdout)
 	}
 
