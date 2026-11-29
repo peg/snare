@@ -431,7 +431,6 @@ Naming tip:
 				Mode:        preview.Mode,
 				Content:     preview.Content,
 				ContentHash: manifest.HashContent(preview.Content),
-				CallbackURL: params.CallbackURL,
 				PlantedAt:   time.Now(),
 			}
 			if err := m.AddPending(c); err != nil {

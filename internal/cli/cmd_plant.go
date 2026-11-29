@@ -159,7 +159,6 @@ func plantOne(bt bait.Type, label string, cfg *config.Config, m *manifest.Manife
 			Mode:        preview.Mode,
 			Content:     preview.Content,
 			ContentHash: manifest.HashContent(preview.Content),
-			CallbackURL: params.CallbackURL,
 			PlantedAt:   time.Now(),
 		}
 		if err := m.AddPending(c); err != nil {

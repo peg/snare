@@ -33,7 +33,6 @@ type Canary struct {
 	Mode           Mode       `json:"mode"`            // "append" or "newfile"
 	Content        string     `json:"content"`         // exact bytes written to disk
 	ContentHash    string     `json:"content_hash"`    // SHA-256 of Content — used for teardown verification
-	CallbackURL    string     `json:"callback_url"`
 	PlantedAt      time.Time  `json:"planted_at"`
 	LastSeen       *time.Time `json:"last_seen,omitempty"` // populated via snare.sh API on snare status
 	Active         bool       `json:"active"`

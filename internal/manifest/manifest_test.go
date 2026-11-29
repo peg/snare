@@ -31,7 +31,6 @@ func sampleCanary(id string) manifest.Canary {
 		Mode:        manifest.ModeAppend,
 		Content:     "[fake-profile]\nkey = value\n",
 		ContentHash: manifest.HashContent("[fake-profile]\nkey = value\n"),
-		CallbackURL: "https://snare.sh/c/" + id,
 		PlantedAt:   time.Now(),
 		Active:      true,
 	}
