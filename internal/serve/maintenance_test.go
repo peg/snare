@@ -182,7 +182,7 @@ func TestEventsAreOrderedAndProofFilterPrecedesLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	events, err := s.db.getEvents(token)
+	events, err := s.db.getProofEvents(token, "")
 	if err != nil || len(events) != 20 || events[0].ID != 41 || events[19].ID != 22 {
 		t.Fatalf("wrong recent event window: %+v %v", events, err)
 	}

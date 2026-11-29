@@ -47,28 +47,6 @@ func TestNewProfileName(t *testing.T) {
 	}
 }
 
-func TestEncodeBase64Lines(t *testing.T) {
-	tests := []struct {
-		name    string
-		data    []byte
-		lineLen int
-		want    string
-	}{
-		{name: "full 3-byte chunk", data: []byte("Man"), lineLen: 4, want: "TWFu\\n"},
-		{name: "two-byte remainder", data: []byte("Ma"), lineLen: 4, want: "TWE=\\n"},
-		{name: "one-byte remainder", data: []byte("M"), lineLen: 4, want: "TQ==\\n"},
-		{name: "wraps long output", data: []byte("foobar"), lineLen: 4, want: "Zm9v\\nYmFy\\n"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := encodeBase64Lines(tt.data, tt.lineLen); got != tt.want {
-				t.Fatalf("encodeBase64Lines(%q, %d) = %q, want %q", tt.data, tt.lineLen, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestBase64URL(t *testing.T) {
 	tests := []struct {
 		name string

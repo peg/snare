@@ -15,6 +15,11 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ### Changed
 - `snare serve --tls-domain` keeps its certificate cache in `certs/` beside the database instead of `$HOME/.snare/serve/certs`.
+- `snare plant` without `--type` plants `awsproc` instead of `aws`.
+- `openai`, `anthropic`, `huggingface`, `pypi` and `terraform` are deprecated: they still plant when named, print a warning, and are left out of `--all`.
+
+### Removed
+- The `generic` canary type can no longer be planted; existing `generic` canaries stay removable with `disarm`/`teardown`.
 
 ### Security
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.

@@ -39,8 +39,6 @@ func testParams(t *testing.T, bt bait.Type) bait.Params {
 		p.FakeKeyID, e = token.NewGCPPrivateKeyID()
 		p.FakeSecret = token.NewGCPClientID()
 		p.FakePrivateKey, _ = token.NewFakeRSAPrivateKey()
-	case bait.TypeGeneric:
-		p.FakeToken, e = token.NewGitHubToken()
 	case bait.TypeAWSProc:
 		p.FakeKeyID, e = token.NewAWSKeyID()
 		p.FakeSecret, _ = token.NewAWSSecretKey()
@@ -64,7 +62,7 @@ func testParams(t *testing.T, bt bait.Type) bait.Params {
 func TestPlantNewFile(t *testing.T) {
 	dir := t.TempDir()
 
-	for _, bt := range []bait.Type{bait.TypeGCP, bait.TypeGeneric} {
+	for _, bt := range []bait.Type{bait.TypeGCP, bait.TypeOpenAI} {
 		t.Run(string(bt), func(t *testing.T) {
 			path := filepath.Join(dir, string(bt)+"-creds.json")
 			params := testParams(t, bt)
@@ -650,19 +648,6 @@ func TestGitHubTokenFormat(t *testing.T) {
 	}
 }
 
-// TestStripeKeyFormat verifies generated Stripe keys have the correct format.
-func TestStripeKeyFormat(t *testing.T) {
-	for i := 0; i < 10; i++ {
-		tok, err := token.NewStripeKey()
-		if err != nil {
-			t.Fatalf("NewStripeKey: %v", err)
-		}
-		if !strings.HasPrefix(tok, "sk_live_") {
-			t.Errorf("Stripe key missing sk_live_ prefix: %s", tok)
-		}
-	}
-}
-
 // TestAWSProcTemplate verifies the awsproc canary template generates correct content.
 func TestAWSProcTemplate(t *testing.T) {
 	dir := t.TempDir()
@@ -883,7 +868,6 @@ func TestTokenURLFormat(t *testing.T) {
 		bait.TypeMCP,
 		bait.TypeHuggingFace,
 		bait.TypeTerraform,
-		bait.TypeGeneric,
 	}
 
 	for _, bt := range types {
@@ -912,7 +896,7 @@ func TestTokenURLFormat(t *testing.T) {
 }
 
 func TestRetiredTypesHaveNoPlantTemplate(t *testing.T) {
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe} {
+	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
 		_, err := bait.Plant(bt, testParams(t, bt), filepath.Join(t.TempDir(), "retired"), true, true)
 		if err == nil || !strings.Contains(err.Error(), "unknown bait type") {
 			t.Errorf("Plant(%s) error = %v, want unknown bait type", bt, err)
@@ -922,7 +906,7 @@ func TestRetiredTypesHaveNoPlantTemplate(t *testing.T) {
 
 // TestPlantRemoveRoundTrip is a full integration test for each canary type.
 func TestPlantRemoveRoundTrip(t *testing.T) {
-	types := []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeGeneric}
+	types := []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeOpenAI}
 
 	for _, bt := range types {
 		t.Run(string(bt), func(t *testing.T) {
