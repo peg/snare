@@ -340,7 +340,7 @@ describe("integrated receiver admission and evidence", () => {
     await register(env, owner, { canary_type: "aws" });
     expect((await invoke(env, callback("/preview", { "user-agent": "Slackbot" }))).status).toBe(200);
     expect((await invoke(env, callback("/unsigned"))).status).toBe(200);
-    expect((await invoke(env, callback("/signed", { authorization: "AWS4-HMAC-SHA256 credential-not-stored" }))).status).toBe(200);
+    expect((await invoke(env, callback("/signed", { authorization: "AWS4-HMAC-SHA256 credential-not-stored" }))).status).toBe(403);
     expect(db.count("events")).toBe(3);
     const events = await store.getEvents(TOKEN);
     expect(events.map(event => event.classification).sort()).toEqual(["activity", "preview", "probe"]);
@@ -371,7 +371,7 @@ describe("integrated receiver admission and evidence", () => {
         authorization: "AWS4-HMAC-SHA256 synthetic-credentials-not-retained",
       },
     });
-    expect((await invoke(env, signed)).status).toBe(200);
+    expect((await invoke(env, signed)).status).toBe(403);
     expect(db.count("events")).toBe(11);
     expect(queued).toHaveLength(1);
     expect((await store.getEvents(activityToken))[0]).toMatchObject({ classification: "activity", notification_suppressed: null });

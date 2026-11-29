@@ -43,7 +43,7 @@ Deployed at `snare.sh`. Receives callbacks when bait is accessed.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET/POST` | `/c/{token}[/*]` | None | Canary callback — fires alert, returns 1×1 GIF |
+| `GET/POST` | `/c/{token}[/*]` | None | Canary callback — fires alert; replies like the real service for AWS, kubectl and npm clients, otherwise a 1×1 GIF |
 | `POST` | `/api/devices` | None (first-time) | Create server-assigned device ID |
 | `POST` | `/api/register` | Bearer device_secret | Register webhook + metadata for a token |
 | `POST` | `/api/revoke` | Bearer device_secret | Remove a token registration |

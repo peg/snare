@@ -1,7 +1,9 @@
 package serve
 
 import (
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -62,11 +64,14 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	isTest := strings.HasPrefix(token, "snare-test-")
 
-	if body := decoyJSON(r, path); body != "" {
-		w.Header().Set("Content-Type", "application/json")
+	if status, ctype, reqID, body := decoy(r, path); body != "" {
+		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Cache-Control", "no-store, max-age=0")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusUnauthorized)
+		if reqID != "" {
+			w.Header().Set("X-Amzn-Requestid", reqID)
+		}
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 		s.runAsync(func() { s.processAlert(token, ip, ua, method, path, now, isTest) })
 		return
@@ -90,19 +95,40 @@ var (
 	k8sPath    = regexp.MustCompile(`^/c/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
 	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
 	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)
+	awsClient  = regexp.MustCompile(`(?i)^(?:aws-cli|boto3|botocore)/|^aws-sdk-`)
 )
 
-// decoyJSON mirrors the Worker: clients that parse JSON get the 401 their real
-// server would send, chosen from the request alone.
-func decoyJSON(r *http.Request, path string) string {
+const awsDeniedXML = `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>InvalidClientTokenId</Code>
+    <Message>The security token included in the request is invalid.</Message>
+  </Error>
+  <RequestId>%s</RequestId>
+</ErrorResponse>
+`
+
+// decoy mirrors the Worker: clients that parse a reply get the error their
+// real server would send, chosen from the request alone.
+func decoy(r *http.Request, path string) (status int, ctype, reqID, body string) {
 	ua := r.Header.Get("User-Agent")
 	switch {
 	case k8sPath.MatchString(path) || kubeClient.MatchString(ua):
-		return `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
+		return http.StatusUnauthorized, "application/json", "", `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
 	case npmClient.MatchString(ua):
-		return `{"error":"Unauthorized"}`
+		return http.StatusUnauthorized, "application/json", "", `{"error":"Unauthorized"}`
+	case awsClient.MatchString(ua) || strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "):
+		id := newUUID()
+		return http.StatusForbidden, "text/xml", id, fmt.Sprintf(awsDeniedXML, id)
 	}
-	return ""
+	return 0, "", "", ""
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 func (s *Server) processAlert(token, ip, ua, method, path, timestamp string, isTest bool) {

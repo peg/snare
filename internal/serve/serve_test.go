@@ -71,6 +71,27 @@ func TestHandleCanary_jsonClientsGet401(t *testing.T) {
 	}
 }
 
+func TestHandleCanary_awsClientsGet403(t *testing.T) {
+	s := testServer(t)
+	for _, h := range [][2]string{
+		{"User-Agent", "aws-cli/2.17.0 md/Botocore#1.35.0 ua/2.0 os/linux#6.8"},
+		{"User-Agent", "Boto3/1.35.0 md/Botocore#1.35.0"},
+		{"User-Agent", "aws-sdk-js/3.600.0 ua/2.1 os/linux"},
+		{"Authorization", "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20260101/us-east-1/sts/aws4_request"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/c/test-token-abc123/", nil)
+		req.Header.Set(h[0], h[1])
+		rr := httptest.NewRecorder()
+		s.handleCanary(rr, req)
+		id := rr.Header().Get("X-Amzn-Requestid")
+		if rr.Code != http.StatusForbidden || rr.Header().Get("Content-Type") != "text/xml" ||
+			!strings.Contains(rr.Body.String(), "<Code>InvalidClientTokenId</Code>") ||
+			len(id) != 36 || !strings.Contains(rr.Body.String(), "<RequestId>"+id+"</RequestId>") {
+			t.Errorf("%s: got %d %q %q", h[1], rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
+		}
+	}
+}
+
 func TestHandleCanary_returnsGIF(t *testing.T) {
 	s := testServer(t)
 

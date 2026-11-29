@@ -917,7 +917,22 @@ function decoyResponse(request, rest) {
       message: "Unauthorized", reason: "Unauthorized", code: 401 }, 401);
   }
   if (/^(?:npm|pnpm|yarn)\//i.test(ua)) return json({ error: "Unauthorized" }, 401);
+  if (AWS_CLIENT.test(ua) || /^AWS4-HMAC-SHA256 /.test(request.headers.get("authorization") || "")) return awsDenied();
   return gif();
+}
+
+const AWS_CLIENT = /^(?:aws-cli|boto3|botocore)\/|^aws-sdk-/i;
+function awsDenied() {
+  const id = crypto.randomUUID();
+  return new Response(`<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>InvalidClientTokenId</Code>
+    <Message>The security token included in the request is invalid.</Message>
+  </Error>
+  <RequestId>${id}</RequestId>
+</ErrorResponse>
+`, { status: 403, headers: { "content-type": "text/xml", "x-amzn-requestid": id } });
 }
 
 function gif() {
