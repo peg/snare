@@ -259,7 +259,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
 
-3. **Domain fingerprinting** — `snare.sh` is a known domain once the project is public. Sophisticated attackers could avoid triggering canaries by detecting the domain. Mitigation: custom callback domains (enterprise feature, planned).
+3. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment, and self-hosters can use their own domain. See [docs/custom-domain.md](docs/custom-domain.md).
 
 4. **GitHub/Stripe canaries are weaker** — these don't redirect SDK calls; they rely on agents following embedded URLs. A sophisticated attacker inspecting credentials before use may not trigger them.
 
@@ -267,22 +267,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Self-Hosting
 
-The worker source is in `worker/`. Deploy to your own Cloudflare account:
-
-```sh
-cd worker
-npx wrangler deploy
-```
-
-Configure a custom callback base:
-
-```sh
-snare arm --webhook https://your-webhook.example.com
-```
-
-> **Note:** The `callback_base` in `~/.snare/config.json` defaults to `https://snare.sh/c`. To use a custom worker, edit `callback_base` directly after `snare init`. Custom callback domains void the managed privacy guarantee — your deployment controls what gets logged.
-
-Set `WEBHOOK_URLS` as a Cloudflare Worker secret for alert delivery, and optionally `WEBHOOK_SIGNING_SECRET` for `X-Snare-Signature` verification.
+See [docs/self-hosting.md](docs/self-hosting.md) and [docs/custom-domain.md](docs/custom-domain.md).
 
 ---
 
