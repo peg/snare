@@ -1,9 +1,8 @@
 # Receiver activation and migration
 
-This maintenance change adds an optional D1 receiver backend. It does not
-provision Cloudflare resources, change a subscription, or migrate the managed
-service automatically. `worker/wrangler.jsonc` remains the current KV deployment;
-`worker/wrangler.d1.example.jsonc` is a separate closed-enrollment example.
+`worker/wrangler.jsonc` deploys the D1 receiver. `worker/wrangler.d1.example.jsonc`
+is a closed-enrollment example for your own account. Both fit the Cloudflare
+free plan; see [Free plan headroom](#free-plan-headroom).
 
 ## Default admission bounds
 
@@ -144,11 +143,41 @@ Deploy a production version that includes `MAINTENANCE` support first.
 3. Run **Migrate Production Worker KV to D1** from `main`. It exports KV, copies
    the export into the KV namespace `snare-kv-backup` under a timestamped prefix, imports into the database and fails unless the
    imported counts match. Only counts reach the log. If it fails after the
-   import started, delete and recreate the database before retrying.
+   import started, delete and recreate the database before retrying. The
+   backup copy is one KV write per key; on the free plan, more than 1,000 keys
+   exceeds that day's KV write limit and Cloudflare sends a usage email.
 4. Deploy the qualified commit to production with `allow_config_change`.
 5. Delete the `MAINTENANCE` secret and verify `/health` reports `storage: "d1"`.
 
 Keep both KV namespaces until D1 has run cleanly for 30 days.
+
+## Free plan headroom
+
+Measured against local D1 with the checked-in schema, counting index and
+counter rows:
+
+| Operation | Rows written | Rows read |
+|---|---:|---:|
+| Enroll a device | 3 | 1 |
+| Register a canary | 5 | 10 |
+| Callback with one delivered alert | 28 | 35 |
+| Retention cleanup of that alert | 11 | 6 |
+| Cron run with nothing due (every 5 minutes) | 0 | about 40 |
+| Unknown token callback or unknown API path | 0 | 0 |
+
+The free plan allows 100,000 rows written and 5 million rows read per UTC day,
+100,000 Worker requests per day, and 5 GB of D1 storage. Idle cron costs about
+12,000 rows read a day. A new user who arms five canaries costs about 30 rows
+written, and each alert about 40, so 10,000 active users with 300 new installs
+and 300 alerts a day stay near a fifth of the write quota. The default
+admission bounds above are the first ceiling a hosted receiver reaches: 25,000
+active tokens is about 5,000 devices with five canaries each. Raise them with
+`STORE_LIMITS`, within the write budget described above.
+
+When a free daily quota runs out, D1 rejects queries until 00:00 UTC and
+callbacks are not recorded. Rate limiting bindings and cron triggers are
+included in the free plan. A single self-hosted machine uses well under 1% of
+every quota.
 
 ## Hosted global webhook routing
 

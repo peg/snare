@@ -163,7 +163,7 @@ If the device API was never reachable outside a trusted administrative network, 
 
 ## Cloudflare Worker self-hosting
 
-The Worker source lives in `worker/`. Deploy it to your own Cloudflare account with D1 storage by following [Callback domains, Option A](custom-domain.md#option-a-your-own-cloudflare-worker).
+The Worker source lives in `worker/`. Deploy it to your own Cloudflare account with D1 storage by following [Callback domains, Option A](custom-domain.md#option-a-your-own-cloudflare-worker). The free Cloudflare plan is enough for one machine or a small fleet; see [Free plan headroom](receiver-activation.md#free-plan-headroom).
 
 ## Security checklist
 
