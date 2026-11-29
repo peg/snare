@@ -98,6 +98,8 @@ var (
 	awsClient  = regexp.MustCompile(`(?i)^(?:aws-cli|boto3|botocore)/|^aws-sdk-`)
 )
 
+// An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
+// query and XML services the STS-style 403.
 const awsDeniedXML = `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
   <Error>
     <Type>Sender</Type>
@@ -119,6 +121,9 @@ func decoy(r *http.Request, path string) (status int, ctype, reqID, body string)
 		return http.StatusUnauthorized, "application/json", "", `{"error":"Unauthorized"}`
 	case awsClient.MatchString(ua) || strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "):
 		id := newUUID()
+		if r.Header.Get("X-Amz-Target") != "" {
+			return http.StatusBadRequest, "application/x-amz-json-1.1", id, `{"__type":"UnrecognizedClientException","message":"The security token included in the request is invalid."}`
+		}
 		return http.StatusForbidden, "text/xml", id, fmt.Sprintf(awsDeniedXML, id)
 	}
 	return 0, "", "", ""

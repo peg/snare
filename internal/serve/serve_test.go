@@ -90,6 +90,15 @@ func TestHandleCanary_awsClientsGet403(t *testing.T) {
 			t.Errorf("%s: got %d %q %q", h[1], rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
 		}
 	}
+	req := httptest.NewRequest(http.MethodPost, "/c/test-token-abc123/", nil)
+	req.Header.Set("User-Agent", "aws-cli/2.17.0")
+	req.Header.Set("X-Amz-Target", "secretsmanager.GetSecretValue")
+	rr := httptest.NewRecorder()
+	s.handleCanary(rr, req)
+	if rr.Code != http.StatusBadRequest || rr.Header().Get("Content-Type") != "application/x-amz-json-1.1" ||
+		!strings.Contains(rr.Body.String(), `"__type":"UnrecognizedClientException"`) {
+		t.Errorf("json protocol: got %d %q %q", rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
+	}
 }
 
 func TestHandleCanary_returnsGIF(t *testing.T) {

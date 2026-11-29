@@ -10,7 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ## [Unreleased]
 
 ### Changed
-- Receivers answer AWS CLI and SDK requests with an AWS-style 403 instead of an image.
+- Receivers answer AWS CLI and SDK requests with the error AWS returns for an unknown key instead of an image.
 
 ## [0.7.0] - 2026-11-29
 

@@ -135,6 +135,13 @@ describe("proof correlation", () => {
       expect(body).toContain("<Code>InvalidClientTokenId</Code>");
       expect(body).toContain(`<RequestId>${resp.headers.get("x-amzn-requestid")}</RequestId>`);
     }
+    const env = await ownerEnv();
+    const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}/`, { method: "POST", headers: {
+      "cf-connecting-ip": "198.51.100.7", "user-agent": "aws-cli/2.17.0", "x-amz-target": "secretsmanager.GetSecretValue" } }),
+      env, { waitUntil() {} });
+    expect(resp.status).toBe(400);
+    expect(resp.headers.get("content-type")).toBe("application/x-amz-json-1.1");
+    expect((await resp.json()).__type).toBe("UnrecognizedClientException");
   });
 
   it("stores proof_id and event id from a /proof/{nonce} callback", async () => {
