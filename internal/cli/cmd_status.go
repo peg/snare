@@ -409,6 +409,9 @@ func cmdStatus(args []string) {
 		fmt.Println("No active canaries. Run `snare arm` to deploy.")
 		return
 	}
+	for _, w := range legacyDotenvWarnings(active) {
+		fmt.Println("⚠ " + w)
+	}
 
 	// Load config to build API base URL
 	cfg, _ := config.Load()

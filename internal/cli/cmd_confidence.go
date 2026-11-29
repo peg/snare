@@ -215,6 +215,10 @@ Flags:
 			check("Local canary files", "ok", "all present and unmodified")
 		}
 
+		for _, w := range legacyDotenvWarnings(active) {
+			check("Dotenv canary path", "warn", w)
+		}
+
 		orphans, orphanErr := ScanForOrphans(m)
 		if orphanErr != nil {
 			check("Orphan scan", "warn", "could not scan for orphaned canaries")
