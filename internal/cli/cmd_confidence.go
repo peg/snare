@@ -148,13 +148,17 @@ Flags:
 
 	cfg, err := config.Load()
 	if err != nil || cfg == nil {
-		check("Config", "fail", "~/.snare/config.json missing — run `snare arm`")
+		detail := "config missing — run `snare arm`"
+		if err != nil {
+			detail = err.Error()
+		}
+		check("Config", "fail", detail)
 		fmt.Println()
 		fmt.Printf("  %d passed, %d warned, %d failed\n\n", pass, warn, fail)
 		os.Exit(1)
 	}
 
-	check("Config", "ok", "~/.snare/config.json loaded")
+	check("Config", "ok", "loaded from the state folder")
 	if cfg.DeviceID != "" && len(cfg.DeviceSecret) >= 32 {
 		check("Device auth", "ok", "device ID + secret present")
 	} else {
@@ -182,7 +186,7 @@ Flags:
 
 	m, err := manifest.Load()
 	if err != nil || m == nil {
-		check("Manifest", "fail", "~/.snare/manifest.json missing or unreadable")
+		check("Manifest", "fail", "manifest missing or unreadable")
 		fmt.Println()
 		fmt.Printf("  %d passed, %d warned, %d failed\n\n", pass, warn, fail)
 		os.Exit(1)

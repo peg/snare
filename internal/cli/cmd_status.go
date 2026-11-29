@@ -15,6 +15,7 @@ import (
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/config"
 	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 // cmdDisarm removes all canaries. Clean, fast, one command.
@@ -35,7 +36,7 @@ func cmdDisarm(args []string) {
 	m, err := manifest.Load()
 	if err != nil {
 		if purge {
-			// Manifest might be corrupt — just nuke ~/.snare/
+			// Manifest might be corrupt — just remove the state directory
 			goto purgeDir
 		}
 		fatal(err)
@@ -70,7 +71,9 @@ func cmdDisarm(args []string) {
 				fmt.Printf("    %-12s %s\n", c.Type, c.Path)
 			}
 			if purge {
-				fmt.Println("  [dry-run] would delete ~/.snare/")
+				if dir, _ := state.Dir(); dir != "" {
+					fmt.Printf("  [dry-run] would delete %s\n", dir)
+				}
 			}
 			return
 		}
@@ -105,35 +108,37 @@ func cmdDisarm(args []string) {
 
 purgeDir:
 	if purge {
-		dir, err := manifest.Dir()
+		dir, err := state.Dir()
 		if err != nil {
 			fatal(err)
 		}
 		backups := filepath.Join(dir, "backups")
-		if left, _ := os.ReadDir(backups); len(left) > 0 {
+		if dir == "" {
+			fmt.Println("  No state folder to remove.")
+		} else if left, _ := os.ReadDir(backups); len(left) > 0 {
 			items, _ := os.ReadDir(dir)
 			for _, e := range items {
 				if e.Name() != "backups" {
 					if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-						fatal(fmt.Errorf("removing ~/.snare: %w", err))
+						fatal(fmt.Errorf("removing %s: %w", dir, err))
 					}
 				}
 			}
-			fmt.Printf("  ✓ ~/.snare/ removed except %s: it holds originals of files that still contain canaries.\n", backups)
+			fmt.Printf("  ✓ %s removed except %s: it holds originals of files that still contain canaries.\n", dir, backups)
 		} else {
 			if err := os.RemoveAll(dir); err != nil {
-				fatal(fmt.Errorf("removing ~/.snare: %w", err))
+				fatal(fmt.Errorf("removing %s: %w", dir, err))
 			}
-			fmt.Println("  ✓ ~/.snare/ removed.")
+			fmt.Printf("  ✓ %s removed.\n", dir)
 		}
 	} else {
-		fmt.Println("  Config preserved at ~/.snare/ — run `snare arm` to re-arm.")
+		fmt.Println("  Config preserved — run `snare arm` to re-arm.")
 		fmt.Println("  Run `snare disarm --purge` to also remove config.")
 	}
 }
 
 // cmdRotate generates a new device secret and re-registers all active tokens.
-// Use this if your device secret was leaked (e.g., ~/.snare/config.json exposed).
+// Use this if your device secret was leaked (e.g., config.json exposed).
 func cmdRotate(args []string) {
 	cfg, err := config.Load()
 	if err != nil || cfg == nil {
@@ -186,7 +191,7 @@ func cmdRotate(args []string) {
 	if err := cfg.Save(); err != nil {
 		fatal(fmt.Errorf("saving config: %w", err))
 	}
-	fmt.Println("  ✓ New secret saved to ~/.snare/config.json")
+	fmt.Println("  ✓ New secret saved")
 
 	// Re-register all active tokens with new secret
 	if len(active) > 0 {
@@ -219,6 +224,7 @@ func rotateDeviceSecretOnServer(cfg *config.Config, oldSecret, newSecret string)
 func cmdInit(args []string) {
 	force := hasFlag(args, "--force")
 	webhookURL := flagValue(args, "--webhook")
+	prepareStateDir(args)
 
 	// Non-interactive path: --webhook provided (CI, scripting)
 	if webhookURL != "" {
@@ -411,6 +417,7 @@ func cmdStatus(args []string) {
 	active := m.Active()
 	if len(active) == 0 {
 		fmt.Println("No active canaries. Run `snare arm` to deploy.")
+		printStateDir()
 		return
 	}
 	for _, w := range legacyDotenvWarnings(active) {
@@ -429,7 +436,7 @@ func cmdStatus(args []string) {
 	eventStates := make(map[string]canaryEventState)
 	if apiBase != "" {
 		for _, c := range active {
-			state := canaryEventState{}
+			st := canaryEventState{}
 			evURL := apiBase + "/api/events/" + c.ID
 			req, _ := http.NewRequest("GET", evURL, nil)
 			if cfg.DeviceSecret != "" {
@@ -438,14 +445,14 @@ func cmdStatus(args []string) {
 			}
 			resp, err := httpClient.Do(req)
 			if err != nil {
-				eventStates[c.ID] = state
+				eventStates[c.ID] = st
 				continue
 			}
 			if resp.StatusCode != 200 && resp.StatusCode != 404 {
 				if resp != nil {
 					resp.Body.Close()
 				}
-				eventStates[c.ID] = state
+				eventStates[c.ID] = st
 				continue
 			}
 			var result struct {
@@ -462,33 +469,33 @@ func cmdStatus(args []string) {
 				// Other 404s (for example token-not-owned responses from older/self-hosted
 				// servers) are unavailable, not "never fired".
 				if err := json.Unmarshal(data, &result); err == nil && result.Events != nil {
-					state.available = true
-					state.unregistered = result.Registered != nil && !*result.Registered
+					st.available = true
+					st.unregistered = result.Registered != nil && !*result.Registered
 				}
-				eventStates[c.ID] = state
+				eventStates[c.ID] = st
 				continue
 			}
-			state.available = true
+			st.available = true
 			if err := json.Unmarshal(data, &result); err != nil {
-				state.available = false
-				eventStates[c.ID] = state
+				st.available = false
+				eventStates[c.ID] = st
 				continue
 			}
-			state.unregistered = result.Registered != nil && !*result.Registered
+			st.unregistered = result.Registered != nil && !*result.Registered
 			// Find most recent non-test event
 			for _, e := range result.Events {
 				if !e.IsTest {
-					state.lastSeen = e.Timestamp
+					st.lastSeen = e.Timestamp
 					break
 				}
 			}
 			// Count non-test events
 			for _, e := range result.Events {
 				if !e.IsTest {
-					state.count++
+					st.count++
 				}
 			}
-			eventStates[c.ID] = state
+			eventStates[c.ID] = st
 		}
 	}
 
@@ -507,15 +514,15 @@ func cmdStatus(args []string) {
 		}
 		lastEvent := "unknown (events unavailable; run `snare doctor`)"
 		alerts := ""
-		if state, ok := eventStates[c.ID]; ok && state.available {
-			if state.lastSeen != "" {
-				lastEvent = state.lastSeen
+		if st, ok := eventStates[c.ID]; ok && st.available {
+			if st.lastSeen != "" {
+				lastEvent = st.lastSeen
 			} else {
 				lastEvent = "never fired"
 				anyNever = true
 			}
-			if state.count > 0 {
-				alerts = fmt.Sprintf(" ⚠ %d alert(s)", state.count)
+			if st.count > 0 {
+				alerts = fmt.Sprintf(" ⚠ %d alert(s)", st.count)
 			}
 		} else if c.LastSeen != nil {
 			lastEvent = c.LastSeen.Format("2006-01-02 15:04 UTC") + " (cached)"
@@ -533,7 +540,7 @@ func cmdStatus(args []string) {
 		fmt.Printf("    path:        %s\n", c.Path)
 		fmt.Printf("    planted:     %s ago\n", age)
 		fmt.Printf("    last event:  %s%s\n", lastEvent, alerts)
-		if state := eventStates[c.ID]; state.unregistered {
+		if st := eventStates[c.ID]; st.unregistered {
 			fmt.Println("    ✗ not registered — new callbacks are dropped")
 			anyUnregistered = true
 		}
@@ -560,6 +567,7 @@ func cmdStatus(args []string) {
 	}
 	fmt.Println("  Run `snare scan` to verify local canary files are still present.")
 	fmt.Println("  Run `snare events` to fetch recent alert history.")
+	printStateDir()
 }
 
 // cmdTest fires a synthetic callback to exercise the alert path.
@@ -689,7 +697,7 @@ func cmdUninstall(args []string) {
 	if !dryRun && !yes {
 		fmt.Println("  This will:")
 		fmt.Println("    1. Remove all planted canaries (safely, without corrupting your files)")
-		fmt.Println("    2. Delete ~/.snare/ (config + manifest)")
+		fmt.Println("    2. Delete the state folder (config + manifest)")
 		fmt.Println("    3. Remove the snare binary")
 		fmt.Println()
 		fmt.Print("  Continue? [y/N] ")
@@ -741,12 +749,13 @@ func cmdUninstall(args []string) {
 		}
 	}
 
-	// Step 2: Remove ~/.snare/
-	dir, err := manifest.Dir()
+	dir, err := state.Dir()
 	if err != nil {
 		fatal(err)
 	}
-	if dryRun {
+	if dir == "" {
+		fmt.Println("  No state folder to remove.")
+	} else if dryRun {
 		fmt.Printf("  [dry-run] would delete %s\n", dir)
 	} else {
 		if err := os.RemoveAll(dir); err != nil {

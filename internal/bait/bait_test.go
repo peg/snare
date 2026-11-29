@@ -1020,6 +1020,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("SNARE_HOME", filepath.Join(home, "state"))
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
@@ -1038,6 +1039,9 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "cfg"))
+	t.Setenv("SNARE_HOME", "")
 	dir := filepath.Join(home, ".aws")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -1061,7 +1065,7 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 		}
 	}
 	bak := backupPath(t, path)
-	if !strings.HasPrefix(bak, filepath.Join(home, ".snare")+string(os.PathSeparator)) {
+	if !strings.HasPrefix(bak, home+string(os.PathSeparator)) || strings.Contains(strings.ToLower(bak), "snare") {
 		t.Fatalf("backup %s is outside the state dir", bak)
 	}
 	if info, err := os.Stat(bak); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {

@@ -1,11 +1,12 @@
 // Package bait handles generation and placement of canary artifacts.
-// Bait is planted in real credential locations — NOT in ~/.snare/.
+// Bait is planted in real credential locations — NOT in the state directory.
 package bait
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"text/template"
 
 	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 // Type identifies a canary template category.
@@ -393,9 +395,12 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 // BackupPath returns where the pre-plant copy of path is kept. Backups live
 // in the state directory so nothing beside the credential file names snare.
 func BackupPath(path string) (string, error) {
-	dir, err := manifest.Dir()
+	dir, err := state.Dir()
 	if err != nil {
 		return "", err
+	}
+	if dir == "" {
+		return "", errors.New("no state directory")
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -408,6 +413,9 @@ func BackupPath(path string) (string, error) {
 func writeBackup(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
+		return err
+	}
+	if _, err := state.Ensure(); err != nil {
 		return err
 	}
 	bak, err := BackupPath(path)

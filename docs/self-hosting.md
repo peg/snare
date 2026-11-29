@@ -91,7 +91,7 @@ If the proxy terminates TLS and forwards traffic to Snare over HTTP, set `--trus
 
 ## Pointing clients at the self-hosted callback base
 
-Enroll and arm each new client by providing the receiver addresses and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `~/.snare/config.json`. Leave out `SNARE_API_BASE` only when one host serves both the API and callbacks.
+Enroll and arm each new client by providing the receiver addresses and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `config.json`. Leave out `SNARE_API_BASE` only when one host serves both the API and callbacks.
 
 ```sh
 SNARE_CALLBACK_BASE=https://edge.example.com/c \

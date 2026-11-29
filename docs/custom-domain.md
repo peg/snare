@@ -171,8 +171,8 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
       the host. It listens on ports 443 and 80 (`--port` is ignored), so both
       must be reachable from the internet. Grant the binary permission to
       bind them rather than running it with `sudo`, which drops the exported
-      tokens. Certificates are cached in `~/.snare/serve/certs` of the user
-      running it. Planted files will contain this host, and a browser visit
+      tokens. Certificates are cached in `certs/` next to the
+      database. Planted files will contain this host, and a browser visit
       to it shows the login page.
 
       ```sh
@@ -260,5 +260,5 @@ pass `--label` to `snare arm`.
 | `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 
-Both bases are stored in `~/.snare/config.json` and used until you run
+Both bases are stored in `config.json` in the state folder (`snare config` prints it) and used until you run
 `snare init --force` or `snare disarm --purge`.

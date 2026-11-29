@@ -12,9 +12,11 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Added
 - [Fleet deployment](docs/fleet.md) guide and an Ansible role for arming many machines and accounts.
 - `SNARE_WEBHOOK` sets the `arm` webhook, and `SNARE_VERSION` pins the release the installers fetch.
+- `snare arm` and `snare init` ask where to keep local state, offering plain folder names under the user config directory; `--state-dir` and `SNARE_HOME` set it for scripts. `snare config` and `snare status` print it.
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.
 
 ### Changed
+- `snare serve --tls-domain` keeps its certificate cache in `certs/` beside the database instead of `$HOME/.snare/serve/certs`.
 - `snare arm` never prompts without a terminal and refuses a first unattended run without an alert destination. It exits non-zero when a canary fails to plant or register or the test alert fails, removes canaries that could not register, and sends a test alert only when it planted something or the webhook changed.
 - `snare disarm` exits non-zero and keeps snare state when a canary cannot be removed.
 - `snare plant` without `--type` plants `awsproc` instead of `aws`.
@@ -30,7 +32,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Hosted canaries call back to a neutral host that the receiver assigns at enrollment, instead of `snare.sh`; the API stays on `snare.sh`. Existing configs and canaries keep working; see [Callback domains](docs/custom-domain.md) to move them.
 - The hosted Worker answers only `/c/` paths on callback hosts, so probing one reveals nothing.
 - Planted comments, account and server names vary per install, and the fallback label is no longer `snare`. Dropped `StrictHostKeyChecking no` (ssh), MCP `description` fields and the duplicate `verify:` line (generic).
-- Pre-plant backups live in `~/.snare/backups/` (mode 0600) instead of a `.snare.bak` beside each credential file; disarm removes old `.snare.bak` files, and `disarm --purge` keeps backups of files it could not clean.
+- Local state moves from `~/.snare` to a plain-named folder under the user config directory (`%LOCALAPPDATA%` on Windows) on the next command, read-only ones included, so a casual home directory listing no longer names snare.
+- Pre-plant backups live in the state folder's `backups/` (mode 0600) instead of a `.snare.bak` beside each credential file; disarm removes old `.snare.bak` files, and `disarm --purge` keeps backups of files it could not clean.
 - Callback replies to kubectl and npm are a plain 401 JSON instead of an image, on the hosted Worker and `snare serve`.
 - `pypi-upload` passwords use the `pypi-` token format, and npm tokens are alphanumeric like real ones.
 - k8s canaries no longer set `insecure-skip-tls-verify`; self-hosted receivers need a publicly trusted certificate for them to fire.

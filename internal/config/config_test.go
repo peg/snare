@@ -18,6 +18,7 @@ func setupHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("SNARE_HOME", filepath.Join(dir, "state"))
 	return dir
 }
 
@@ -36,7 +37,7 @@ func TestLoad(t *testing.T) {
 
 	t.Run("invalid JSON returns parse error", func(t *testing.T) {
 		home := setupHome(t)
-		path := filepath.Join(home, ".snare", configFile)
+		path := filepath.Join(home, "state", configFile)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
@@ -58,7 +59,7 @@ func TestLoad(t *testing.T) {
 
 	t.Run("migrates missing device secret and saves it", func(t *testing.T) {
 		home := setupHome(t)
-		path := filepath.Join(home, ".snare", configFile)
+		path := filepath.Join(home, "state", configFile)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatalf("MkdirAll: %v", err)
 		}
@@ -184,7 +185,7 @@ func TestInit(t *testing.T) {
 			t.Fatalf("server saw secret %q, want %q", gotSecret, cfg.DeviceSecret)
 		}
 
-		path := filepath.Join(home, ".snare", configFile)
+		path := filepath.Join(home, "state", configFile)
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatalf("Stat config: %v", err)
@@ -214,7 +215,7 @@ func TestInit(t *testing.T) {
 		if calls != enrollAttempts {
 			t.Fatalf("enrollment attempts = %d, want %d retries on 429", calls, enrollAttempts)
 		}
-		if _, err := os.Stat(filepath.Join(home, ".snare", configFile)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(home, "state", configFile)); !os.IsNotExist(err) {
 			t.Fatalf("config written after failed enrollment: %v", err)
 		}
 	})
@@ -379,7 +380,7 @@ func TestSave(t *testing.T) {
 			t.Fatalf("Save: %v", err)
 		}
 
-		path := filepath.Join(home, ".snare", configFile)
+		path := filepath.Join(home, "state", configFile)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("ReadFile: %v", err)
@@ -404,6 +405,7 @@ func TestSave(t *testing.T) {
 			t.Fatalf("WriteFile: %v", err)
 		}
 		t.Setenv("HOME", parent)
+		t.Setenv("SNARE_HOME", filepath.Join(parent, "state"))
 
 		cfg := &Config{DeviceID: "dev-abc", CallbackBase: "https://snare.sh/c"}
 		if err := cfg.Save(); err == nil {

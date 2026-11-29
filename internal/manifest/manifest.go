@@ -1,5 +1,5 @@
 // Package manifest tracks what canaries have been planted and where.
-// Stored at ~/.snare/manifest.json — this is metadata, NOT bait.
+// Stored as manifest.json in the state directory — this is metadata, NOT bait.
 package manifest
 
 import (
@@ -9,9 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/peg/snare/internal/state"
 )
 
-const manifestDir = ".snare"
 const manifestFile = "manifest.json"
 const currentVersion = 2
 
@@ -25,16 +26,16 @@ const (
 
 // Canary represents a single planted canary artifact.
 type Canary struct {
-	ID             string     `json:"id"`                        // unique token ID (matches snare.sh token)
-	Type           string     `json:"type"`                      // aws, github, stripe, gcp, generic
-	Label          string     `json:"label,omitempty"`           // user-supplied label (e.g. "openclaw")
-	Path           string     `json:"path"`                      // absolute path where bait was planted
-	Mode           Mode       `json:"mode"`                      // "append" or "newfile"
-	Content        string     `json:"content"`                   // exact bytes written to disk
-	ContentHash    string     `json:"content_hash"`              // SHA-256 of Content — used for teardown verification
+	ID             string     `json:"id"`              // unique token ID (matches snare.sh token)
+	Type           string     `json:"type"`            // aws, github, stripe, gcp, generic
+	Label          string     `json:"label,omitempty"` // user-supplied label (e.g. "openclaw")
+	Path           string     `json:"path"`            // absolute path where bait was planted
+	Mode           Mode       `json:"mode"`            // "append" or "newfile"
+	Content        string     `json:"content"`         // exact bytes written to disk
+	ContentHash    string     `json:"content_hash"`    // SHA-256 of Content — used for teardown verification
 	CallbackURL    string     `json:"callback_url"`
 	PlantedAt      time.Time  `json:"planted_at"`
-	LastSeen       *time.Time `json:"last_seen,omitempty"`       // populated via snare.sh API on snare status
+	LastSeen       *time.Time `json:"last_seen,omitempty"` // populated via snare.sh API on snare status
 	Active         bool       `json:"active"`
 	InactiveReason string     `json:"inactive_reason,omitempty"` // "teardown" | "uninstall" | "manual"
 	InactiveAt     *time.Time `json:"inactive_at,omitempty"`
@@ -53,13 +54,17 @@ type Manifest struct {
 	Canaries []Canary `json:"canaries"`
 }
 
-// Load reads the manifest from ~/.snare/manifest.json.
+// Load reads manifest.json.
 // Returns an empty manifest (not an error) if none exists yet.
 func Load() (*Manifest, error) {
-	path, err := manifestPath()
+	dir, err := state.Dir()
 	if err != nil {
 		return nil, err
 	}
+	if dir == "" {
+		return &Manifest{Version: currentVersion}, nil
+	}
+	path := filepath.Join(dir, manifestFile)
 
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -81,29 +86,21 @@ func Load() (*Manifest, error) {
 	return &m, nil
 }
 
-// Save writes the manifest atomically to ~/.snare/manifest.json.
+// Save writes manifest.json atomically.
 // Writes to a temp file first, then renames — prevents corruption on crash.
 func (m *Manifest) Save() error {
-	path, err := manifestPath()
+	dir, err := state.Ensure()
 	if err != nil {
 		return err
 	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
+	path := filepath.Join(dir, manifestFile)
 
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	// Write to temp file in same directory, then rename (atomic on same fs)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return state.WriteFile(path, data)
 }
 
 // AddPending writes a canary in pending state before bait is written to disk.
@@ -197,21 +194,4 @@ func (m *Manifest) Active() []Canary {
 		}
 	}
 	return active
-}
-
-// Dir returns the ~/.snare directory path.
-func Dir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, manifestDir), nil
-}
-
-func manifestPath() (string, error) {
-	dir, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, manifestFile), nil
 }

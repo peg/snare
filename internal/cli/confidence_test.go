@@ -356,7 +356,7 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 
 func writeTestConfig(t *testing.T, home, callbackBase, deviceID, deviceSecret, webhookURL string) {
 	t.Helper()
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -373,7 +373,7 @@ func writeTestConfig(t *testing.T, home, callbackBase, deviceID, deviceSecret, w
 
 func writeTestManifest(t *testing.T, home string, m manifest.Manifest) {
 	t.Helper()
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -386,7 +386,7 @@ func runSnareWithEnv(t *testing.T, homeDir string, extraEnv map[string]string, a
 	t.Helper()
 	bin := snareBinary(t)
 	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), "HOME="+homeDir, "USERPROFILE="+homeDir, "APPDATA="+filepath.Join(homeDir, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(homeDir, "AppData", "Local"))
+	cmd.Env = append(os.Environ(), "HOME="+homeDir, "SNARE_HOME="+filepath.Join(homeDir, "state"), "USERPROFILE="+homeDir, "APPDATA="+filepath.Join(homeDir, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(homeDir, "AppData", "Local"))
 	for k, v := range extraEnv {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -656,7 +656,7 @@ func TestRepairKeepsKnownDeviceOnTransientUnknownDevice(t *testing.T) {
 	if strings.Contains(stdout, "device enrolled") {
 		t.Fatalf("repair replaced a device the receiver knows:\n%s%s", stdout, stderr)
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".snare", "config.json"))
+	data, err := os.ReadFile(filepath.Join(home, "state", "config.json"))
 	if err != nil || !strings.Contains(string(data), deviceID) {
 		t.Fatalf("device identity changed: %v\n%s", err, data)
 	}
@@ -1282,6 +1282,57 @@ exit 1
 	}
 	if stdout, stderr, code := runSnareWithEnv(t, home, env, "doctor", "--test"); code != 0 {
 		t.Fatalf("doctor --test should pass with 25 prior test events:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+}
+
+func TestInitStateDir(t *testing.T) {
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	home := t.TempDir()
+	envFor := func(home string) map[string]string {
+		env := defaultStateEnv(home)
+		env["SNARE_CALLBACK_BASE"] = api.URL() + "/c"
+		return env
+	}
+	env := envFor(home)
+
+	stdout, stderr, code := runSnareWithEnv(t, home, env, "init", "--webhook", "https://hooks.example.test/x")
+	if code != 0 {
+		t.Fatalf("init: exit %d\n%s%s", code, stdout, stderr)
+	}
+	entries, _ := os.ReadDir(configRoot(home))
+	if len(entries) != 1 {
+		t.Fatalf("init made %v, want one state folder", entries)
+	}
+	stdout, _, _ = runSnareWithEnv(t, home, env, "config")
+	if !strings.Contains(stdout, "State folder:  "+filepath.Join(configRoot(home), entries[0].Name())) {
+		t.Fatalf("config did not find the new folder:\n%s", stdout)
+	}
+
+	other := t.TempDir()
+	env = envFor(other)
+	custom := filepath.Join(other, "elsewhere")
+	stdout, stderr, code = runSnareWithEnv(t, other, env, "init", "--webhook", "https://hooks.example.test/x", "--state-dir", custom)
+	if code != 0 || !strings.Contains(stdout, "SNARE_HOME="+custom) {
+		t.Fatalf("init --state-dir: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(custom, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	busy := filepath.Join(other, "busy")
+	if err := os.MkdirAll(busy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(busy, "notes.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	third := t.TempDir()
+	if _, stderr, code = runSnareWithEnv(t, third, envFor(third), "init", "--webhook", "https://hooks.example.test/x", "--state-dir", busy); code == 0 || !strings.Contains(stderr, "not a snare state folder") {
+		t.Fatalf("init into a foreign folder: exit %d\n%s", code, stderr)
+	}
+	if entries, _ := os.ReadDir(busy); len(entries) != 1 {
+		t.Fatalf("foreign folder changed: %v", entries)
 	}
 }
 

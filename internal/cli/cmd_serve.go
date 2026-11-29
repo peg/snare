@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/peg/snare/internal/serve"
+	"github.com/peg/snare/internal/state"
 )
 
 // cmdServe starts the self-hosted snare HTTP server.
@@ -28,7 +30,7 @@ Required:
 
 Flags:
   --port <port>               listen port (default: 8080)
-  --db <path>                 SQLite database path (default: ~/.snare/serve/snare.db)
+  --db <path>                 SQLite database path (default: serve/snare.db in the state folder)
   --webhook-url <url>         global fallback webhook destination
   --tls-domain <domain>       enable Let's Encrypt TLS for this domain
   --trusted-proxy <cidr,...>  trusted reverse proxy CIDRs allowed to set client IP headers
@@ -93,9 +95,14 @@ Examples:
 		}
 		cfg.Port = p
 	}
-	if dbPath != "" {
-		cfg.DBPath = dbPath
+	if dbPath == "" {
+		dir, err := state.Ensure()
+		if err != nil {
+			fatal(err)
+		}
+		dbPath = filepath.Join(dir, "serve", "snare.db")
 	}
+	cfg.DBPath = dbPath
 	if tlsDomain != "" {
 		cfg.TLSDomain = tlsDomain
 	}

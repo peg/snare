@@ -183,6 +183,7 @@ Flags (arm):
   --all                        plant all canary types except deprecated ones
   --select                     interactive checklist to pick which canaries to arm
   --dry-run                    show what would be planted without writing
+  --state-dir <path>           folder for local state on first arm/init (default: ask, or a random bland name)
 
 Flags (prove):
   --pack <pack>                proof pack: precision, mcp, or all (default: precision)
@@ -202,12 +203,12 @@ Flags (disarm/teardown):
   --token <id>                 remove a single canary by ID
   --type <type>                remove active canaries of this type only
   --force                      remove even if content hash mismatches
-  --purge                      also remove ~/.snare/ config directory
+  --purge                      also remove the state folder (config, manifest)
   --dry-run                    show what would be removed without writing anything
 
 Flags (serve):
   --port <n>                   HTTP listen port (default: 8080)
-  --db <path>                  SQLite database path (default: ~/.snare/serve/snare.db)
+  --db <path>                  SQLite database path (default: serve/snare.db in the state folder)
   --tls-domain <domain>        enable Let's Encrypt HTTPS for this domain
   --webhook-url <url>          global fallback webhook URL for alerts
   --dashboard-token <token>    required: token to protect the dashboard (min 16 chars)

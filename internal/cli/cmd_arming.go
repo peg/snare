@@ -219,6 +219,7 @@ Flags:
   --all              plant all canary types except deprecated ones
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
+  --state-dir <path> folder for local state on first arm (default: ask, or a random bland name)
   --help             show this help
 
 Examples:
@@ -282,6 +283,7 @@ Naming tip:
 		if webhookURL == "" && !interactive && os.Getenv("SNARE_CALLBACK_BASE") == "" {
 			fatal(fmt.Errorf("no terminal and no webhook: set --webhook or SNARE_WEBHOOK, or SNARE_CALLBACK_BASE for a receiver with a default destination"))
 		}
+		prepareStateDir(args)
 		if webhookURL == "" && interactive {
 			// Try interactive init
 			fmt.Println()

@@ -45,7 +45,7 @@ A fresh canary showing `never fired` can be healthy. Use `snare scan`, `snare do
 
 | Scope | Examples | Notes |
 |---|---|---|
-| Local Snare state | `~/.snare/config.json`, `~/.snare/manifest.json` | Created with restrictive permissions. Manifest records exact bytes written for safe teardown. |
+| Local Snare state | `config.json`, `manifest.json` in a plain-named folder under the user config directory (`snare config` prints it); the suggested names are public | Created with restrictive permissions. Manifest records exact bytes written for safe teardown. |
 | Precision canaries | `~/.aws/config`, `~/.ssh/config`, `~/.kube/<name>.yaml`, `~/.gitconfig`, `~/.npmrc` | Default mode. Designed to fire on active use, not passive reads. |
 | Package/tool canaries | `~/.config/pip/pip.conf`, `~/.pypirc`, `~/.terraformrc` | Use selectively. The pip extra-index canary may fire during normal developer workflows. |
 | SDK/app canaries | dotenv files and vendor-adjacent configs for OpenAI, Anthropic, GCP, Hugging Face, and MCP | These depend on how the target agent or tool consumes local config. |
@@ -148,7 +148,7 @@ snare prove --help
 ## Known limitations to include in review
 
 - Snare detects use of planted tripwires; it does not prevent compromise.
-- `~/.snare/manifest.json` records canary locations so Snare can safely remove them. A local attacker who reads it can identify bait.
+- The local `manifest.json` records canary locations so Snare can safely remove them. A local attacker who reads it can identify bait.
 - Public callback domains can be fingerprinted. The hosted default is a neutral shared host; use [your own domain](custom-domain.md) when that matters.
 - Some canary types are intentionally noisier than the precision defaults and should be selected deliberately.
 - Managed mode depends on the availability and policy of the hosted callback service and its network provider.

@@ -221,7 +221,7 @@ snare config                 # show config, including the callback base
 snare config set webhook <url>  # change where alerts go
 snare rotate                 # rotate the device secret if config.json leaked
 snare serve                  # run the self-hosted receiver
-snare disarm --purge         # remove canaries and ~/.snare
+snare disarm --purge         # remove canaries and the state folder
 snare uninstall              # remove everything, including the binary
 ```
 
@@ -254,7 +254,7 @@ Callback handlers never read request bodies. A tripped canary can carry real cre
 
 Stored evidence: token, device and event IDs, timestamp, IP, user agent, method, path, city and country, ASN, optional bot score, bounded SDK header hints, classification and suppression status, and proof correlation when present. Delivery state and registration metadata are stored separately. This metadata can be sensitive even without bodies.
 
-The local manifest, `~/.snare/manifest.json` (mode 0600), is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
+Local state lives in a folder with a plain name under your user config directory (`~/.config`, `~/Library/Application Support` or `%LOCALAPPDATA%`); `snare config` prints it. Choose it at the first `snare arm`, with `--state-dir`, or with `SNARE_HOME`. The suggested names are public, so this only keeps a casual directory listing from naming snare. The manifest there (mode 0600) is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
 
 ---
 

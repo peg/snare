@@ -6,23 +6,21 @@ import (
 
 	"github.com/peg/snare/internal/config"
 	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/state"
 )
 
 // cmdConfig shows or updates configuration.
 func cmdConfig(args []string) {
 	if len(args) == 0 {
 		// Show current config
-		cfg, err := config.Load()
-		if err != nil || cfg == nil {
-			fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
-			os.Exit(1)
-		}
+		cfg := loadConfigOrExit()
 		fmt.Println()
 		fmt.Printf("  Device ID:     %s\n", cfg.DeviceID)
 		fmt.Printf("  Callback base: %s\n", cfg.CallbackBase)
 		fmt.Printf("  API base:      %s\n", cfg.APIBase())
 		fmt.Printf("  Webhook:       %s\n", webhookSummary(cfg.WebhookURL))
-		fmt.Printf("  Config file:   ~/.snare/config.json\n")
+		dir, _ := state.Dir()
+		fmt.Printf("  State folder:  %s\n", dir)
 		fmt.Println()
 		return
 	}
@@ -30,11 +28,7 @@ func cmdConfig(args []string) {
 	// snare config set webhook <url>
 	if len(args) >= 3 && args[0] == "set" && args[1] == "webhook" {
 		url := args[2]
-		cfg, err := config.Load()
-		if err != nil || cfg == nil {
-			fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
-			os.Exit(1)
-		}
+		cfg := loadConfigOrExit()
 		cfg.WebhookURL = url
 		if err := cfg.Save(); err != nil {
 			fatal(fmt.Errorf("failed to save config: %w", err))
@@ -61,4 +55,22 @@ func cmdConfig(args []string) {
 
 	fmt.Fprintf(os.Stderr, "unknown config subcommand\n\nUsage:\n  snare config\n  snare config set webhook <url>\n")
 	os.Exit(1)
+}
+
+func printStateDir() {
+	if dir, err := state.Dir(); err == nil && dir != "" {
+		fmt.Printf("  State folder: %s\n", dir)
+	}
+}
+
+func loadConfigOrExit() *config.Config {
+	cfg, err := config.Load()
+	if err != nil {
+		fatal(err)
+	}
+	if cfg == nil {
+		fmt.Fprintln(os.Stderr, "  snare is not initialized. Run `snare arm` to get started.")
+		os.Exit(1)
+	}
+	return cfg
 }

@@ -319,6 +319,7 @@ func TestScanManifestMultiple(t *testing.T) {
 func TestScanForOrphans(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("SNARE_HOME", filepath.Join(home, "state"))
 
 	// Create a fake .aws/credentials with an orphaned canary URL
 	awsDir := filepath.Join(home, ".aws")
@@ -361,6 +362,7 @@ func TestScanForOrphans(t *testing.T) {
 func TestScanForOrphansIgnoresCovered(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("SNARE_HOME", filepath.Join(home, "state"))
 
 	awsDir := filepath.Join(home, ".aws")
 	if err := os.MkdirAll(awsDir, 0700); err != nil {
@@ -401,7 +403,7 @@ func TestScanForOrphansIgnoresCovered(t *testing.T) {
 func TestCmdScanExitZeroAllOK(t *testing.T) {
 	home := t.TempDir()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -450,7 +452,7 @@ func TestCmdScanExitZeroAllOK(t *testing.T) {
 func TestCmdScanExitNonZeroMissing(t *testing.T) {
 	home := t.TempDir()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -491,7 +493,7 @@ func TestCmdScanExitNonZeroMissing(t *testing.T) {
 func TestCmdScanExitNonZeroModified(t *testing.T) {
 	home := t.TempDir()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -537,7 +539,7 @@ func TestCmdScanExitNonZeroModified(t *testing.T) {
 func TestCmdScanNoCanaries(t *testing.T) {
 	home := t.TempDir()
 
-	snareDir := filepath.Join(home, ".snare")
+	snareDir := filepath.Join(home, "state")
 	if err := os.MkdirAll(snareDir, 0700); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
@@ -564,5 +566,23 @@ func TestCmdScanInUsage(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "scan") {
 		t.Errorf("--help: expected 'scan' in usage output, got:\n%s", stdout)
+	}
+}
+
+func TestScanForOrphansSkipsStateDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "termprefs")
+	t.Setenv("SNARE_HOME", dir)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	content := `{"canaries":[{"callback_url":"https://edge.example.net/c/orphan-0123456789abcdef0123456789abcdef"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	orphans, err := cli.ScanForOrphans(makeManifest(nil))
+	if err != nil || len(orphans) != 0 {
+		t.Fatalf("ScanForOrphans = %v, %v; want the state folder skipped", orphans, err)
 	}
 }
