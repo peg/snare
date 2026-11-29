@@ -493,8 +493,9 @@ Naming tip:
 	// Step 3: Fire a test callback and confirm the receiver recorded it.
 	// The receiver cannot report whether the webhook itself accepted the
 	// alert, so the message says only what was observed.
-	if planted > 0 || webhookChanged {
+	if planted > 0 || webhookChanged || cfg.TestPending {
 		fmt.Println()
+		before := failed
 		live := runWebhookTest(cfg)
 		switch {
 		case live.RegisterErr != nil:
@@ -508,6 +509,13 @@ Naming tip:
 			failed++
 		default:
 			fmt.Println("  ✓ test callback recorded — check your alert channel for the test alert")
+		}
+		// Remember a failed test so an unattended re-run cannot exit 0 without one.
+		if pending := failed > before; pending != cfg.TestPending && !(webhookChanged && moveFailed > 0) {
+			cfg.TestPending = pending
+			if err := cfg.Save(); err != nil {
+				fmt.Fprintf(os.Stderr, "  ⚠  saving config: %v\n", err)
+			}
 		}
 	}
 

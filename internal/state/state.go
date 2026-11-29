@@ -86,6 +86,18 @@ func resolve(create bool) (string, error) {
 		return "", err
 	}
 	d, err := find(root)
+	// XDG_CONFIG_HOME often differs between a login shell and sudo, cron or
+	// Ansible; look in the default too so neither side starts a second device.
+	if alt := filepath.Join(home, ".config"); err == nil && runtime.GOOS != "windows" && runtime.GOOS != "darwin" && alt != root {
+		var other string
+		if other, err = find(alt); err == nil && other != "" {
+			if d != "" {
+				err = several([]string{d, other})
+			} else {
+				d = other
+			}
+		}
+	}
 	switch {
 	case err != nil:
 		return "", err

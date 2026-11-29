@@ -183,6 +183,19 @@ describe("integrated receiver admission and evidence", () => {
     expect(fetch.mock.calls[1][1].body).toContain("within 60s are not alerted separately");
   });
 
+  it("alerts the destination when a token's type changes", async () => {
+    const { env } = fixture();
+    fetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    const owner = await enroll(env);
+    expect((await register(env, owner)).status).toBe(200);
+    expect((await register(env, owner, { canary_type: "k8s" })).status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await register(env, owner, { canary_type: "gcp" })).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe(WEBHOOK);
+    expect(fetch.mock.calls[0][1].body).toContain("canary type changed");
+  });
+
   it("does not let a decoy destination or exhausted delivery budget silence real tamper alerts", async () => {
     const { env, db } = fixture({ STORE_LIMITS: JSON.stringify({ dailyAttemptsPerDevice: 1 }) });
     const seen = new Set();
