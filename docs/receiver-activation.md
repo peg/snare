@@ -30,7 +30,7 @@ Global totals live in a trigger-maintained `counts` table, so an admission check
 reads a few rows regardless of how many devices, tokens or events are stored.
 Writes are the cost to watch: an admitted event, a delivery and each attempt
 write roughly 10 to 15 rows including indexes and counters, and retention
-deletes cost about the same again. Keep `dailyEvents` and `dailyAttempts` low
+deletes add about 10 more per event (see [Free plan headroom](#free-plan-headroom)). Keep `dailyEvents` and `dailyAttempts` low
 enough that their worst case fits your D1 plan's daily write quota, and confirm
 with staging metrics.
 
@@ -46,8 +46,8 @@ Preview, scanner, probe and coalesced observations share a smaller subset of the
 daily allowance, preserving some capacity for activity. These classifications
 are forgeable hints; they cannot reserve capacity against every attacker.
 
-Unknown callbacks create no state. Denied requests still consume Worker
-invocations and database reads. Native source limiters and edge rules can reduce
+Unknown callbacks and API paths create no state and read no rows. Other denied
+requests still consume Worker invocations and database reads. Native source limiters and edge rules can reduce
 this load but do not guarantee availability under a distributed flood. A known
 token flood can consume its owner's daily allowance, and devices that flood
 their own tokens can together consume the global daily allowance (with
@@ -131,7 +131,9 @@ older Worker version.
 
 ## Managed production cutover
 
-Deploy a production version that includes `MAINTENANCE` support first.
+This is the record of the completed snare.sh cutover, and the procedure for
+moving your own KV deployment. Deploy a version that includes `MAINTENANCE`
+support first.
 
 1. Create an empty D1 database. Merge a commit that adds the D1 binding,
    `STORAGE_BACKEND=d1` and `triggers.crons` (as staging) while keeping
@@ -144,8 +146,9 @@ Deploy a production version that includes `MAINTENANCE` support first.
    the export into the KV namespace `snare-kv-backup` under a timestamped prefix, imports into the database and fails unless the
    imported counts match. Only counts reach the log. If it fails after the
    import started, delete and recreate the database before retrying. The
-   backup copy is one KV write per key; on the free plan, more than 1,000 keys
-   exceeds that day's KV write limit and Cloudflare sends a usage email.
+   backup copy is one KV write per key, and the free plan allows 1,000 KV
+   writes per UTC day across the account. Check the key count first: past that,
+   Cloudflare sends a limit email and may reject further writes that day.
 4. Deploy the qualified commit to production with `allow_config_change`.
 5. Delete the `MAINTENANCE` secret and verify `/health` reports `storage: "d1"`.
 
@@ -168,15 +171,17 @@ counter rows:
 The free plan allows 100,000 rows written and 5 million rows read per UTC day,
 100,000 Worker requests per day, and 5 GB of D1 storage. Idle cron costs about
 12,000 rows read a day. A new user who arms five canaries costs about 30 rows
-written, and each alert about 40, so 10,000 active users with 300 new installs
-and 300 alerts a day stay near a fifth of the write quota. The default
+written, and each alert about 40. For example, a receiver with 150 new installs
+and 150 alerts a day uses about a tenth of the write quota. The default
 admission bounds above are the first ceiling a hosted receiver reaches: 25,000
 active tokens is about 5,000 devices with five canaries each. Raise them with
 `STORE_LIMITS`, within the write budget described above.
 
 When a free daily quota runs out, D1 rejects queries until 00:00 UTC and
 callbacks are not recorded. Rate limiting bindings and cron triggers are
-included in the free plan. A single self-hosted machine uses well under 1% of
+included in the free plan. Each free invocation is also limited to 10 ms of CPU
+and 50 subrequests, D1 queries included; the outbox batch sizes stay under
+that, but confirm CPU with staging metrics. A single self-hosted machine uses well under 1% of
 every quota.
 
 ## Hosted global webhook routing
