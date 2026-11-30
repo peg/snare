@@ -15,14 +15,30 @@ import (
 
 var proofIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-// callbackProofID extracts the nonce from /c/{token}/proof/{nonce}. `snare
-// prove` and `doctor --test` use it to find their own callback.
-func callbackProofID(token, path string) string {
-	prefix := "/c/" + token + "/proof/"
-	if !strings.HasPrefix(path, prefix) {
+var callbackPathPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// splitCallbackPath splits /{path}/{token}[/rest]. The first segment is any
+// per-install path (or /c on older installs) except the API namespace; the
+// token alone identifies the canary.
+func splitCallbackPath(p string) (prefixed bool, token, rest string) {
+	parts := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 3)
+	if len(parts) < 2 || parts[0] == "api" || !callbackPathPattern.MatchString(parts[0]) {
+		return false, "", ""
+	}
+	if len(parts) == 3 {
+		rest = "/" + parts[2]
+	}
+	return true, parts[1], rest
+}
+
+// callbackProofID extracts the nonce from /{path}/{token}/proof/{nonce}.
+// `snare prove` and `doctor --test` use it to find their own callback.
+func callbackProofID(path string) string {
+	_, _, rest := splitCallbackPath(path)
+	if !strings.HasPrefix(rest, "/proof/") {
 		return ""
 	}
-	id := strings.SplitN(strings.TrimPrefix(path, prefix), "/", 2)[0]
+	id := strings.SplitN(strings.TrimPrefix(rest, "/proof/"), "/", 2)[0]
 	if !proofIDPattern.MatchString(id) {
 		return ""
 	}
@@ -38,7 +54,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ─── GET/POST /c/{token}[/*] ─────────────────────────────────────────────────
+// ─── GET/POST /{path}/{token}[/*] ────────────────────────────────────────────
 //
 // PRIVACY CRITICAL PATH — same guarantee as the Cloudflare Worker:
 //   - Only header-derived metadata is captured.
@@ -46,11 +62,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 //   - Response is returned immediately; alert processing is fire-and-forget.
 
 func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
-	// Extract token from /c/{token}[/anything]
-	rest := strings.TrimPrefix(r.URL.Path, "/c/")
-	parts := strings.SplitN(rest, "/", 2)
-	token := parts[0]
-
+	_, token, _ := splitCallbackPath(r.URL.Path)
 	if !tokenPattern.MatchString(token) {
 		http.NotFound(w, r)
 		return
@@ -92,7 +104,7 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	k8sPath    = regexp.MustCompile(`^/c/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
+	k8sPath    = regexp.MustCompile(`^/[^/]+/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
 	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
 	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)
 	awsClient  = regexp.MustCompile(`(?i)^(?:aws-cli|boto3|botocore)/|^aws-sdk-`)
@@ -153,7 +165,7 @@ func (s *Server) processAlert(token, ip, ua, method, path, timestamp string, isT
 
 	e := event{
 		TokenID:   token,
-		ProofID:   callbackProofID(token, path),
+		ProofID:   callbackProofID(path),
 		DeviceID:  "",
 		IsTest:    isTest,
 		Timestamp: timestamp,

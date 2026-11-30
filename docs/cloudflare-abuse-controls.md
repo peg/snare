@@ -170,7 +170,7 @@ may return Cloudflare's own error response; the CLI must handle its status and
 back off without assuming every edge response is Snare JSON.
 
 Do not apply CAPTCHA, JavaScript challenges, browser cookie checks, blanket bot
-blocking, or cloud-provider/geographic restrictions to `/c/*`. Free Bot Fight
+blocking, or cloud-provider/geographic restrictions to callback hosts or paths. Free Bot Fight
 Mode cannot be skipped with a WAF custom rule and can break the native clients
 Snare is trying to observe. Keep automatic DDoS protection. If a managed WAF
 signature blocks a real callback contract, investigate that specific rule and

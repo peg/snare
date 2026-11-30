@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/peg/snare/internal/config"
@@ -47,5 +48,27 @@ func TestRotateDeviceSecretOnServerUsesOldSecret(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestRepathContent(t *testing.T) {
+	const id = "lab-0123456789abcdef0123456789abcdef"
+	content := "@s:registry=https://edge.example.net/c/" + id + "/\n//edge.example.net/c/" + id + "/:_authToken=x\n" +
+		"ProxyCommand curl -fsS https://edge.example.net/c/" + id + "/ssh\n"
+	got, err := repathContent(content, id, "https://edge.example.net/k3vq7z2m")
+	want := strings.ReplaceAll(content, "edge.example.net/c/", "edge.example.net/k3vq7z2m/")
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, tc := range []struct{ content, base string }{
+		{content, "https://other.example.net/k3vq7z2m"},
+		{content, "http://edge.example.net/k3vq7z2m"},
+		{"no url " + id, "https://edge.example.net/k3vq7z2m"},
+		{"https://edge.example.net/c/" + id + "x", "https://edge.example.net/k3vq7z2m"},
+		{want, "https://edge.example.net/k3vq7z2m"},
+	} {
+		if _, err := repathContent(tc.content, id, tc.base); err == nil {
+			t.Fatalf("accepted %q -> %s", tc.content, tc.base)
+		}
 	}
 }

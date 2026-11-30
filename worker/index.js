@@ -8,7 +8,7 @@ import { dispatchOutbox, consumeQueue } from "./outbox.js";
  * snare.sh — Cloudflare Worker callback receiver
  *
  * PRIVACY GUARANTEE (callback traffic):
- *   Canary callback requests (/c/{token}) NEVER have their bodies read,
+ *   Canary callback requests (/{path}/{token}) NEVER have their bodies read,
  *   logged, stored, or forwarded. The worker captures only connection
  *   metadata (IP, User-Agent, method, country, ASN) from HEADERS.
  *   D1 deployments acknowledge callbacks after durable event admission.
@@ -24,7 +24,7 @@ import { dispatchOutbox, consumeQueue } from "./outbox.js";
  *   application code, not the network layer.
  *
  * AUTH MODEL:
- *   /c/{token}          — NO AUTH (SDKs/tools must hit this unknowingly)
+ *   /{path}/{token}     — NO AUTH (SDKs/tools must hit this unknowingly)
  *   /api/register       — requires Authorization: Bearer <device_secret>
  *   /api/revoke         — requires Authorization: Bearer <device_secret>
  *   /api/events/{token} — requires Authorization: Bearer <device_secret>
@@ -37,7 +37,8 @@ import { dispatchOutbox, consumeQueue } from "./outbox.js";
  *   but the device secret stays in the local config.json (0600).
  *
  * Routes:
- *   GET/POST /c/{token}[/*]  — canary callback (metadata-only capture)
+ *   GET/POST /{path}/{token}[/*] — canary callback (metadata-only capture);
+ *                            {path} is any per-install segment, or c on older installs
  *   POST     /api/register   — register webhook + metadata for a token
  *   POST     /api/revoke     — revoke registration and preserve ownership
  *   GET      /api/events/*   — retrieve recent events for a token
@@ -149,7 +150,8 @@ export default {
       // Hosts outside API_HOSTS are callback-only, so a planted host reveals
       // nothing about the receiver behind it.
       const callbackOnly = !!env.API_HOSTS && !env.API_HOSTS.split(",").map(h => h.trim().toLowerCase()).includes(url.hostname);
-      if (callbackOnly && !url.pathname.startsWith("/c/")) return new Response("not found", { status: 404 });
+      const match = callbackMatch(url.pathname);
+      if (callbackOnly && !match) return new Response("not found", { status: 404 });
       if (env.STORAGE_BACKEND === "d1" && !env.SNARE_DB) {
         throw new PolicyError(503, "storage_unavailable", "transactional storage is not configured");
       }
@@ -175,7 +177,6 @@ export default {
         if (eventMatch && request.method === "GET") return await handleEvents(eventMatch[1], request, env);
         return json({ error: "not found" }, 404);
       }
-      const match = url.pathname.match(/^\/c\/([a-zA-Z0-9_-]{8,80})(\/.*)?$/);
       if (match) {
         await enforceSourceRateLimit(request, env, "callback");
         // Callback bodies are never accessed, including while awaiting durable
@@ -211,6 +212,13 @@ export default {
     })());
   },
 };
+
+// The first segment is a per-install path that only varies the URL shape;
+// receivers accept any, so the token alone identifies the canary.
+function callbackMatch(pathname) {
+  const match = pathname.match(/^\/([A-Za-z0-9]{1,64})\/([a-zA-Z0-9_-]{8,80})(\/.*)?$/);
+  return match && match[1] !== "api" ? [match[0], match[2], match[3]] : null;
+}
 
 // ─── Webhook domain allowlist ────────────────────────────────────────────────
 // Prevent snare.sh being used as a free webhook spammer.

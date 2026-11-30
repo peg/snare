@@ -39,7 +39,7 @@ type OrphanResult struct {
 }
 
 // canaryURLPattern matches planted callback URLs on any receiver host.
-var canaryURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/c/(?:[a-z0-9-]+-)?[0-9a-f]{32}(?:/[A-Za-z0-9._~/-]*)?`)
+var canaryURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)+/(?:[a-z0-9-]+-)?[0-9a-f]{32}(?:/[A-Za-z0-9._~/-]*)?`)
 
 // ScanManifest checks each active canary against disk and returns categorised results.
 // It does NOT scan for orphans (that requires filesystem walking — see ScanForOrphans).

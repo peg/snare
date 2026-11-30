@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -122,10 +124,15 @@ func Init(callbackBase, webhookURL string, force bool) (*Config, error) {
 		return nil, fmt.Errorf("enrolling this device with %s: %w — nothing was written; try again when the receiver is reachable", apiBase, err)
 	}
 	if callbackBase == "" {
+		// The hosted API host only routes /c/ to the receiver, so the fallback
+		// keeps it. An assigned callback host serves any path.
 		callbackBase = apiBase + "/c"
 		if strings.HasPrefix(assigned, "https://") && strings.HasSuffix(assigned, "/c") && bait.CheckCallbackURL(assigned) == nil {
-			callbackBase = assigned
+			callbackBase = strings.TrimSuffix(assigned, "/c")
 		}
+	}
+	if callbackBase, err = WithRandomPath(callbackBase); err != nil {
+		return nil, err
 	}
 
 	c := &Config{
@@ -183,6 +190,44 @@ func (c *Config) APIBase() string {
 	return strings.TrimSuffix(c.CallbackBase, "/c")
 }
 
+// ParentBase drops the last path segment of a callback base: the per-install
+// path, or /c on older installs.
+func ParentBase(base string) string {
+	if p, err := url.Parse(base); err == nil && p.Path != "" {
+		return strings.TrimSuffix(base[:len(base)-len(p.Path)]+path.Dir(p.Path), "/")
+	}
+	return base
+}
+
+// NewCallbackPath returns a random path segment of 8 to 11 lowercase base32
+// characters. Receivers accept any segment before the token, so the path only
+// keeps installs from sharing a fixed, filterable URL shape.
+func NewCallbackPath() (string, error) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating callback path: %w", err)
+	}
+	out := make([]byte, 8+int(b[0]&3))
+	for i := range out {
+		out[i] = alphabet[b[i+1]&31]
+	}
+	return string(out), nil
+}
+
+// WithRandomPath appends a new random path to a callback base that has none.
+// A base with a path is the operator's choice and is kept.
+func WithRandomPath(base string) (string, error) {
+	if p, err := url.Parse(base); err != nil || p.Path != "" {
+		return base, nil
+	}
+	seg, err := NewCallbackPath()
+	if err != nil {
+		return "", err
+	}
+	return base + "/" + seg, nil
+}
+
 // resolveBases picks the callback and API bases from the argument,
 // SNARE_CALLBACK_BASE and SNARE_API_BASE. An empty callback base means the
 // hosted receiver assigns one. A custom callback base without an API base is
@@ -201,14 +246,32 @@ func resolveBases(callbackBase string) (string, string, error) {
 	case apiBase == DefaultAPIBase:
 		return "", "", fmt.Errorf("custom callback domains need your own receiver; see docs/custom-domain.md")
 	case apiBase == "":
-		apiBase = strings.TrimSuffix(callbackBase, "/c")
+		apiBase = ParentBase(callbackBase)
 	}
 	for _, u := range []string{callbackBase, apiBase} {
 		if !validBase(u) {
 			return "", "", fmt.Errorf("invalid receiver URL %q: use http(s)://host[/path]", u)
 		}
 	}
+	if err := CheckCallbackPath(callbackBase); err != nil {
+		return "", "", err
+	}
 	return callbackBase, apiBase, nil
+}
+
+var callbackPathPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// CheckCallbackPath rejects a callback base whose last path segment
+// receivers would not route: they accept letters and digits, except api.
+func CheckCallbackPath(base string) error {
+	p, err := url.Parse(base)
+	if err != nil || p.Path == "" {
+		return err
+	}
+	if seg := path.Base(p.Path); seg == "api" || !callbackPathPattern.MatchString(seg) {
+		return fmt.Errorf("callback base %q must end in a path segment of letters and digits other than api, or have no path", base)
+	}
+	return nil
 }
 
 func validBase(u string) bool {

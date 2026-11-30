@@ -29,7 +29,7 @@ The hosted receiver limits each source IP to a few enrollments a minute. Behind 
 |---|---|
 | `SNARE_VERSION` | Release the installers fetch, e.g. `v0.7.0`. Always pin it for fleets. |
 | `SNARE_WEBHOOK` | Alert destination. Keeps the URL out of process lists. |
-| `SNARE_CALLBACK_BASE` | Your receiver's callback base, e.g. `https://cb.example.com/c`. |
+| `SNARE_CALLBACK_BASE` | Your receiver's callback host, e.g. `https://cb.example.com`. Each machine adds its own random path. |
 | `SNARE_API_BASE` | Your receiver's API, when it differs from the callback host. |
 | `SNARE_ENROLLMENT_TOKEN` | Enrollment token for your receiver. Sent once, never stored. |
 

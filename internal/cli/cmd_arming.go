@@ -270,9 +270,13 @@ Naming tip:
 		if cfg == nil {
 			fmt.Println("  [dry-run] would initialize config")
 			// Create a temporary in-memory config for dry-run rendering
+			base, err := config.WithRandomPath("https://callback.invalid")
+			if err != nil {
+				fatal(err)
+			}
 			cfg = &config.Config{
 				DeviceID:     "dry-run",
-				CallbackBase: config.DefaultAPIBase + "/c",
+				CallbackBase: base,
 				WebhookURL:   webhookURL,
 			}
 		} else {

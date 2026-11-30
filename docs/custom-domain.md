@@ -9,8 +9,14 @@ keeps two receiver addresses apart:
 | Callback base (`callback_base`) | The URL written into planted files | A neutral host, assigned at enrollment |
 | API base (`api_base`) | Enrollment, registration, events | `https://snare.sh` |
 
-The callback host answers only `/c/...` requests and returns a plain `404` for
-everything else, so probing it reveals nothing about the receiver behind it.
+A callback URL looks like `https://<host>/<path>/<token>`, sometimes with a
+suffix such as `/ssh`. `<path>` is a random segment chosen for each install
+when it enrolls, so installs share no fixed path. `<token>` is the canary's
+label and 32 random hex characters; it alone identifies the canary. Receivers
+accept any path of letters and digits (except `api`) in front of a token, so
+older installs whose path is `c` keep working. The callback host answers only
+callback requests and returns a plain `404` for everything else, including
+unknown tokens, so probing it reveals nothing about the receiver behind it.
 
 You have three choices, from least to most effort:
 
@@ -31,8 +37,9 @@ snare config
 ```
 
 `Callback base` is what new canaries will contain. Configs enrolled before the
-receiver assigned hosts show `https://snare.sh/c`. Those canaries keep working;
-to move them, see [Moving existing canaries](#moving-existing-canaries).
+receiver assigned hosts show `https://snare.sh/c`, and configs enrolled before
+per-install paths end in `/c`. Those canaries keep working; to move them, see
+[Moving existing canaries](#moving-existing-canaries).
 
 ## Choosing a hostname
 
@@ -106,6 +113,7 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    npx wrangler deploy -c wrangler.private.jsonc
    curl -fsS https://ops.example.com/health           # {"status":"ok",...,"enrollment":"invite"}
    curl -s -o /dev/null -w '%{http_code}\n' https://edge.example.com/health   # 404
+   curl -s -o /dev/null -w '%{http_code}\n' "https://edge.example.com/$(openssl rand -hex 5)/check-$(openssl rand -hex 16)"   # 200
    ```
 
    The first request to a new custom domain can take a minute while the
@@ -130,13 +138,14 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
 7. **Enroll each machine.**
 
    ```sh
-   SNARE_CALLBACK_BASE=https://edge.example.com/c \
+   SNARE_CALLBACK_BASE=https://edge.example.com \
    SNARE_API_BASE=https://ops.example.com \
    SNARE_ENROLLMENT_TOKEN=<token from step 6> \
      snare arm --webhook <your Discord, Slack or Telegram webhook>
    snare doctor --test
    ```
 
+   A callback base without a path gives each machine its own random path.
    The token is sent only with the enrollment request and is not saved. Keep
    it: you need it for each new machine, for `snare init --force`, and when
    `snare repair` re-enrolls a device. Enrollment is
@@ -182,8 +191,8 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
 
    b. **Reverse proxy, two hosts (recommended).** Run serve on a local port,
       firewall that port from the internet (serve listens on all
-      interfaces), and let the proxy send only `/c/` on the callback host to
-      it. For example, with Caddy:
+      interfaces), and let the proxy send only callback paths on the callback
+      host to it. For example, with Caddy:
 
       ```sh
       snare serve --port 8080 --db /var/lib/snare/snare.db --trusted-proxy 127.0.0.1/32
@@ -191,7 +200,11 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
 
       ```caddyfile
       edge.example.com {
-        handle /c/* {
+        @callback {
+          path_regexp ^/[A-Za-z0-9]{1,64}/[A-Za-z0-9_-]{8,80}(/.*)?$
+          not path /api/*
+        }
+        handle @callback {
           reverse_proxy 127.0.0.1:8080
         }
         respond 404
@@ -204,11 +217,12 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
       The ops host serves the dashboard login, so limit it to your own
       network or VPN where you can.
 
-3. Enroll each machine. With no `SNARE_API_BASE`, the API is the callback host
-   without `/c`, which fits option 2a. For option 2b, set it:
+3. Enroll each machine. A callback base without a path gives each machine its
+   own random path. With no `SNARE_API_BASE`, the API is the callback host,
+   which fits option 2a. For option 2b, set it:
 
    ```sh
-   SNARE_CALLBACK_BASE=https://edge.example.com/c \
+   SNARE_CALLBACK_BASE=https://edge.example.com \
    SNARE_API_BASE=https://ops.example.com \
    SNARE_ENROLLMENT_TOKEN=<enrollment token> \
      snare arm --webhook <webhook URL>
@@ -221,12 +235,27 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
 
 ## Moving existing canaries
 
-Canaries keep the URL they were planted with. To move a machine to a new
-receiver, remove them, enroll against the new receiver and plant again:
+Canaries keep the URL they were planted with. To give a machine a new random
+path on the same receiver, for example one enrolled with `/c`:
+
+```sh
+snare rotate --path
+snare doctor --test
+```
+
+It checks that the receiver answers on the new path, then rewrites each
+canary's URL in place. Tokens do not change, so copies of the old files still
+alert. If a proxy sits in front of `snare serve`, let it forward any callback
+path first (step 2b), or pass the path it forwards with
+`--callback-base https://edge.example.com/<path>`. Hosted canaries on
+`snare.sh/c` cannot change path there; move them to the neutral host as below.
+
+To move a machine to a new receiver, remove the canaries, enroll against the
+new receiver and plant again:
 
 ```sh
 snare disarm
-SNARE_CALLBACK_BASE=https://edge.example.com/c \
+SNARE_CALLBACK_BASE=https://edge.example.com \
 SNARE_API_BASE=https://ops.example.com \
 SNARE_ENROLLMENT_TOKEN=<token> \
   snare init --force --webhook <webhook URL>
@@ -238,26 +267,29 @@ To move hosted canaries from `snare.sh/c` to the neutral host, run the same
 commands without any of the environment variables. Re-enrolling gives the
 machine a new device ID.
 
-`snare scan` reports leftover canary URLs on any host whose callback base ends
-in `/c`, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
+`snare scan` reports leftover canary URLs on any host and path, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
 `~/.npmrc`, `~/.pip`, `~/.env`, `~/.env.local` and `~/.env.production`. Check git by hand with
-`grep -n '/c/' ~/.gitconfig`. If scan suggests `snare disarm --purge && snare arm`,
+`grep -nE '/[0-9a-f]{32}' ~/.gitconfig`. If scan suggests `snare disarm --purge && snare arm`,
 set the environment variables again before `arm`, or the machine enrolls with
 the hosted receiver.
 
 ## What a custom domain does not hide
 
-Callback URLs still share a shape: `/c/` followed by a label and 32 hex
-characters. A neutral or private host defeats a search for a known host name,
-not a search for that pattern. The label is the machine's hostname unless you
-pass `--label` to `snare arm`.
+The path differs per install, but the token still has a shape: a label and 32
+hex characters, often followed by a short suffix such as `/ssh`. A neutral or
+private host and a random path defeat a search for a known host or path, not a
+search for that token shape. Canaries planted before per-install paths keep
+`/c/` until `snare rotate --path` moves them, and the receivers still accept
+`/c/` for them; they answer it exactly like any other path, so it reveals
+nothing to someone probing the host. The label is the machine's hostname unless
+you pass `--label` to `snare arm`.
 
 ## Environment variables
 
 | Variable | Effect at `snare init` and first `snare arm` |
 |---|---|
-| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. It should end in `/c`, because receivers only answer under `/c/`. Unset, the hosted receiver assigns one. |
-| `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without `/c` is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
+| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. Without a path, each machine gets its own random one; with a path, that exact base is used, and its last segment must be letters and digits other than `api`. Unset, the hosted receiver assigns a host and the machine picks a random path. |
+| `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without its last path segment is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 
 Both bases are stored in `config.json` in the state folder (`snare config` prints it) and used until you run

@@ -71,11 +71,15 @@ Do not trust broad proxy CIDRs unless every host in that range is allowed to set
 
 ## Reverse proxy notes
 
-Serve answers the dashboard, `/health` and the API on the same port as callbacks, and its login page names Snare. Give planted files a host that forwards only `/c/`, and use a second host for the API and dashboard. A minimal Caddy shape is:
+Serve answers the dashboard, `/health` and the API on the same port as callbacks, and its login page names Snare. Give planted files a host that forwards only callback paths (`/<path>/<token>[/...]`, any `<path>` of letters and digits except `api`), and use a second host for the API and dashboard. A minimal Caddy shape is:
 
 ```caddyfile
 edge.example.com {
-  handle /c/* {
+  @callback {
+    path_regexp ^/[A-Za-z0-9]{1,64}/[A-Za-z0-9_-]{8,80}(/.*)?$
+    not path /api/*
+  }
+  handle @callback {
     reverse_proxy 127.0.0.1:8080
   }
   respond 404
@@ -91,21 +95,21 @@ If the proxy terminates TLS and forwards traffic to Snare over HTTP, set `--trus
 
 ## Pointing clients at the self-hosted callback base
 
-Enroll and arm each new client by providing the receiver addresses and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `config.json`. Leave out `SNARE_API_BASE` only when one host serves both the API and callbacks.
+Enroll and arm each new client by providing the receiver addresses and enrollment token as environment variables. The enrollment token is sent only to `POST /api/devices`; it is not saved in `config.json`. Leave out `SNARE_API_BASE` only when one host serves both the API and callbacks. A callback base without a path gives each client its own random path.
 
 ```sh
-SNARE_CALLBACK_BASE=https://edge.example.com/c \
+SNARE_CALLBACK_BASE=https://edge.example.com \
 SNARE_API_BASE=https://ops.example.com \
 SNARE_ENROLLMENT_TOKEN="$SNARE_ENROLLMENT_TOKEN" \
   snare arm --webhook https://example.com/snare-webhook
 snare doctor --test
 ```
 
-Existing enrolled clients do not need the enrollment token for ordinary registration, event retrieval, rotation, or callback traffic. If you already planted canaries against another callback base, move them during a maintenance window. `snare disarm` keeps the old config, so `init --force` is needed for the new receiver to take effect:
+Existing enrolled clients do not need the enrollment token for ordinary registration, event retrieval, rotation, or callback traffic. To give a client a new random path on the same receiver, run `snare rotate --path`; it keeps tokens and rewrites the planted URLs in place. If you already planted canaries against another receiver, move them during a maintenance window. `snare disarm` keeps the old config, so `init --force` is needed for the new receiver to take effect:
 
 ```sh
 snare disarm
-SNARE_CALLBACK_BASE=https://edge.example.com/c \
+SNARE_CALLBACK_BASE=https://edge.example.com \
 SNARE_API_BASE=https://ops.example.com \
 SNARE_ENROLLMENT_TOKEN="$SNARE_ENROLLMENT_TOKEN" \
   snare init --force --webhook https://example.com/snare-webhook
@@ -174,5 +178,5 @@ The Worker source lives in `worker/`. Deploy it to your own Cloudflare account w
 - [ ] SQLite database backups are encrypted or stored in a restricted backup system.
 - [ ] Webhook URLs and signing secrets are treated as credentials.
 - [ ] Webhook destinations use public HTTPS endpoints; Snare refuses private/reserved destinations and redirects.
-- [ ] Client `callback_base` points to the intended `/c` path and was verified with `snare doctor --test`.
+- [ ] Client `callback_base` points to the intended callback host and was verified with `snare doctor --test`.
 - [ ] `snare disarm --purge` cleanup is tested on a pilot host.

@@ -174,6 +174,8 @@ Advanced:
   snare plant [flags]          plant individual canary credentials
   snare teardown [flags]       remove specific canaries
   snare rotate                 rotate device secret (if leaked)
+  snare rotate --path [--callback-base <url>]
+                               move canaries to a new random callback path (same tokens)
   snare uninstall [-y] [--force]  disarm + remove config + remove binary
 
 Flags (arm):

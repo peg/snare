@@ -312,10 +312,50 @@ func dirEmptyAfterRemoval(dir, removedPath string) (bool, error) {
 }
 
 func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
+	return editAppended(c, "", force, dryRun)
+}
+
+// Replace swaps a planted canary's content for newContent in place, with the
+// same checks as Remove. It is a no-op when newContent is already there, so an
+// interrupted run can be repeated.
+func Replace(c manifest.Canary, newContent string) error {
+	if newContent == "" || newContent == c.Content {
+		return fmt.Errorf("%s: replacement content is empty or unchanged", c.Path)
+	}
+	switch c.Mode {
+	case manifest.ModeAppend:
+		return editAppended(c, newContent, false, false)
+	case manifest.ModeNewFile:
+		info, err := os.Lstat(c.Path)
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", c.Path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: not a regular file", c.Path)
+		}
+		data, err := os.ReadFile(c.Path)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", c.Path, err)
+		}
+		switch manifest.HashContent(string(data)) {
+		case manifest.HashContent(newContent):
+			return nil
+		case c.ContentHash:
+			return writeAtomic(c.Path, newContent, info.Mode())
+		}
+		return fmt.Errorf("%s: content has changed since planting (hash mismatch)", c.Path)
+	default:
+		return fmt.Errorf("unknown mode %q for canary %s", c.Mode, c.ID)
+	}
+}
+
+// editAppended replaces the planted block with replacement, or removes it
+// when replacement is empty.
+func editAppended(c manifest.Canary, replacement string, force bool, dryRun bool) error {
 	// Resolve once and edit the target, so a dotfile-manager symlink survives
 	// and a retargeted link cannot redirect the write.
 	path, err := filepath.EvalSymlinks(c.Path)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) && replacement == "" {
 		fmt.Printf("  %s: already removed (file not found)\n", c.Path)
 		return nil
 	}
@@ -329,7 +369,6 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s: not a regular file", c.Path)
 	}
-	origMode := info.Mode()
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -341,6 +380,9 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 	// Find our exact planted content verbatim
 	idx := bytes.Index(data, []byte(c.Content))
 	if idx == -1 {
+		if replacement != "" && strings.Contains(fileContent, replacement) {
+			return nil
+		}
 		if force {
 			fmt.Printf("  warning: could not find canary content in %s (--force, skipping)\n", c.Path)
 			return nil
@@ -358,31 +400,18 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 		return nil
 	}
 
-	// Excise exact content
-	newContent := fileContent[:idx] + fileContent[idx+len(c.Content):]
+	newContent := fileContent[:idx] + replacement + fileContent[idx+len(c.Content):]
 
 	// Sanity check: TokenID must be gone after excision
-	if bytes.Contains([]byte(newContent), []byte(c.ID)) {
+	if replacement == "" && strings.Contains(newContent, c.ID) {
 		return fmt.Errorf("%s: canary ID still present after excision — duplicate entry? Use --force", c.Path)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	_, err = tmp.WriteString(newContent)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp.Name(), origMode)
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := writeAtomic(path, newContent, info.Mode()); err != nil {
 		return fmt.Errorf("replacing %s: %w", c.Path, err)
+	}
+	if replacement != "" {
+		return nil
 	}
 
 	// Clean up the .bak file now that the canary content has been safely removed.
@@ -390,6 +419,27 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 
 	fmt.Printf("  removed canary block from %s\n", c.Path)
 	return nil
+}
+
+func writeAtomic(path, content string, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	_, err = tmp.WriteString(content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), mode)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // BackupPath returns where the pre-plant copy of path is kept. Backups live

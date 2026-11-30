@@ -1,0 +1,136 @@
+package cli
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/peg/snare/internal/bait"
+	"github.com/peg/snare/internal/config"
+	"github.com/peg/snare/internal/manifest"
+	"github.com/peg/snare/internal/token"
+)
+
+// cmdRotatePath moves this install to a new random callback path and rewrites
+// active canaries in place. Tokens are kept, and receivers accept any path
+// before the token, so copies of the old files still alert.
+func cmdRotatePath(args []string) {
+	cfg, err := requireConfig()
+	if err != nil {
+		fatal(err)
+	}
+	newBase, err := nextCallbackBase(cfg, flagValue(args, "--callback-base"))
+	if err != nil {
+		fatal(err)
+	}
+	probe, err := token.NewID("")
+	if err != nil {
+		fatal(err)
+	}
+	// An unregistered token raises no alert; a 404 means a proxy or route in
+	// front of the receiver does not forward the new path yet.
+	if err := httpGet(newBase + "/" + probe); err != nil {
+		fatal(fmt.Errorf("the receiver did not answer on the new path (%v); forward it first, or pass --callback-base", err))
+	}
+	m, err := manifest.Load()
+	if err != nil {
+		fatal(err)
+	}
+
+	moved, failed := 0, 0
+	for i := range m.Canaries {
+		c := &m.Canaries[i]
+		if !c.Active {
+			continue
+		}
+		content, err := repathContent(c.Content, c.ID, newBase)
+		if err == nil {
+			err = bait.Replace(*c, content)
+		}
+		if err == nil {
+			c.Content, c.ContentHash = content, manifest.HashContent(content)
+			err = m.Save()
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  ✗ %s: %v\n", c.Path, err)
+			failed++
+			continue
+		}
+		moved++
+	}
+
+	cfg.APIBaseURL = cfg.APIBase()
+	cfg.CallbackBase = newBase
+	if err := cfg.Save(); err != nil {
+		fatal(fmt.Errorf("saving config: %w", err))
+	}
+	fmt.Printf("  ✓ new callback path saved; %d canary file(s) rewritten, same tokens\n", moved)
+	if failed > 0 {
+		fmt.Fprintf(os.Stderr, "  %d canary file(s) not rewritten. They still alert on the old path; re-plant them with `snare teardown --token <id>` and `snare plant`.\n", failed)
+		os.Exit(1)
+	}
+	fmt.Println("  Run `snare doctor --test` to confirm alerts arrive.")
+}
+
+// nextCallbackBase returns the callback base to move to: the operator's
+// choice, or a new random path on the current callback host.
+func nextCallbackBase(cfg *config.Config, requested string) (string, error) {
+	if requested != "" {
+		requested = strings.TrimSuffix(strings.TrimSpace(requested), "/")
+		if u, err := url.Parse(requested); err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return "", fmt.Errorf("invalid --callback-base %q: use http(s)://host[/path]", requested)
+		}
+		base, err := config.WithRandomPath(requested)
+		if err == nil {
+			err = config.CheckCallbackPath(base)
+		}
+		if err != nil {
+			return "", err
+		}
+		return base, bait.CheckCallbackURL(base)
+	}
+	cur, err := url.Parse(cfg.CallbackBase)
+	if err != nil {
+		return "", err
+	}
+	if api, _ := url.Parse(config.DefaultAPIBase); cur.Host == api.Host {
+		return "", fmt.Errorf("canaries on %s only answer under /c/; move to your assigned callback host with `snare disarm`, `snare init --force` and `snare arm`", api.Host)
+	}
+	seg, err := config.NewCallbackPath()
+	if err != nil {
+		return "", err
+	}
+	base := config.ParentBase(cfg.CallbackBase) + "/" + seg
+	return base, bait.CheckCallbackURL(base)
+}
+
+var plantedBasePattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*`)
+
+// repathContent points every callback URL for id in content at newBase. The
+// old base must be on the same scheme and host, so a canary planted for
+// another receiver is never silently redirected.
+func repathContent(content, id, newBase string) (string, error) {
+	suffix := "/" + id
+	var oldBase string
+	for _, m := range plantedBasePattern.FindAllString(content, -1) {
+		if i := strings.Index(m, suffix); i > 0 && (len(m) == i+len(suffix) || m[i+len(suffix)] == '/') {
+			oldBase = m[:i]
+			break
+		}
+	}
+	if oldBase == "" {
+		return "", fmt.Errorf("callback URL for %s not found in planted content", id)
+	}
+	o, err1 := url.Parse(oldBase)
+	n, err2 := url.Parse(newBase)
+	if err1 != nil || err2 != nil || o.Scheme != n.Scheme || o.Host != n.Host {
+		return "", fmt.Errorf("planted for %s, not the current receiver; re-plant it instead", oldBase)
+	}
+	if oldBase == newBase {
+		return "", fmt.Errorf("already on this path")
+	}
+	from := strings.TrimPrefix(oldBase, o.Scheme+"://") + suffix
+	return strings.ReplaceAll(content, from, strings.TrimPrefix(newBase, n.Scheme+"://")+suffix), nil
+}
