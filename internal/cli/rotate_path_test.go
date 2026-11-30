@@ -105,7 +105,7 @@ func TestRotatePathRewritesCanariesInPlace(t *testing.T) {
 	}
 }
 
-func TestRotatePathRefusesUnreachablePath(t *testing.T) {
+func TestRotatePathRefusesUnreachablePathOrOtherHost(t *testing.T) {
 	home := t.TempDir()
 	api := newFakeSnareAPI(t)
 	defer api.Close()
@@ -116,19 +116,26 @@ func TestRotatePathRefusesUnreachablePath(t *testing.T) {
 		t.Fatalf("plant: %s %s", out, errOut)
 	}
 	before := loadManifestForHome(t, home)
-	proxy := httptest.NewServer(http.NotFoundHandler())
-	defer proxy.Close()
+	other := httptest.NewServer(http.NotFoundHandler())
+	defer other.Close()
 
 	for _, args := range [][]string{
-		{"rotate", "--path", "--callback-base", proxy.URL},
+		{"rotate", "--path", "--callback-base", other.URL},
+		{"rotate", "--path", "--callback-base", api.URL() + "/c"},
+		{"rotate", "--path", "--callback-base", api.URL() + "/api"},
 		{"rotate", "--path", "--callback-base", "https://x/c$(id)"},
 	} {
 		if _, _, code := runSnare(t, home, args...); code == 0 {
 			t.Fatalf("%v succeeded", args)
 		}
 	}
+	// Same host, but nothing answers the new path.
+	writeTestConfig(t, home, other.URL+"/c", "dev-repath-404", strings.Repeat("d", 64), "")
+	if out, errOut, code := runSnare(t, home, "rotate", "--path"); code == 0 || !strings.Contains(errOut, "did not answer") {
+		t.Fatalf("unreachable path: %d %s %s", code, out, errOut)
+	}
 	after := loadManifestForHome(t, home)
-	if got := readCallbackBase(t, home); !strings.HasPrefix(got, api.URL()+"/c ") {
+	if got := readCallbackBase(t, home); !strings.HasPrefix(got, other.URL+"/c ") {
 		t.Fatalf("config changed: %q", got)
 	}
 	if after.Canaries[0].Content != before.Canaries[0].Content {
@@ -136,6 +143,51 @@ func TestRotatePathRefusesUnreachablePath(t *testing.T) {
 	}
 	if disk, _ := os.ReadFile(before.Canaries[0].Path); !strings.Contains(string(disk), before.Canaries[0].Content) {
 		t.Fatal("canary file changed")
+	}
+}
+
+func TestRotatePathResumesInterruptedRun(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	api.AddDevice("dev-resume", strings.Repeat("b", 64))
+	writeTestConfig(t, home, api.URL()+"/c", "dev-resume", strings.Repeat("b", 64), "")
+	writeTestManifest(t, home, manifest.Manifest{Version: 2, DeviceID: "dev-resume", Canaries: []manifest.Canary{}})
+	for _, typ := range []string{"ssh", "k8s"} {
+		if out, errOut, code := runSnare(t, home, "plant", "--type", typ, "--label", "resume"); code != 0 {
+			t.Fatalf("plant: %s %s", out, errOut)
+		}
+	}
+	m := loadManifestForHome(t, home)
+	target := api.URL() + "/k3vq7z2m"
+	// The run died after rewriting the ssh file but before saving the manifest.
+	ssh := mustLatestActiveCanaryByType(t, m, "ssh")
+	data, _ := os.ReadFile(ssh.Path)
+	moved := strings.ReplaceAll(string(data), "/c/"+ssh.ID, "/k3vq7z2m/"+ssh.ID)
+	if err := os.WriteFile(ssh.Path, []byte(moved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]string{"device_id": "dev-resume", "device_secret": strings.Repeat("b", 64),
+		"callback_base": api.URL() + "/c", "api_base": api.URL(), "next_callback_base": target}
+	if err := os.WriteFile(filepath.Join(home, "state", "config.json"), mustMarshalJSON(t, cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, errOut, code := runSnare(t, home, "rotate", "--path"); code != 0 {
+		t.Fatalf("resume: %s %s", out, errOut)
+	}
+	if got := readCallbackBase(t, home); got != target+" "+api.URL() {
+		t.Fatalf("bases = %q", got)
+	}
+	final := loadManifestForHome(t, home)
+	for _, c := range final.Active() {
+		disk, _ := os.ReadFile(c.Path)
+		if !strings.Contains(c.Content, target+"/"+c.ID) || !strings.Contains(string(disk), c.Content) {
+			t.Fatalf("%s not resumed onto %s:\n%s", c.Type, target, c.Content)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, "state", "config.json")); strings.Contains(string(data), "next_callback_base") {
+		t.Fatal("pending target not cleared")
 	}
 }
 

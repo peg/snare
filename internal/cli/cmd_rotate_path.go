@@ -10,33 +10,36 @@ import (
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/config"
 	"github.com/peg/snare/internal/manifest"
-	"github.com/peg/snare/internal/token"
 )
 
 // cmdRotatePath moves this install to a new random callback path and rewrites
 // active canaries in place. Tokens are kept, and receivers accept any path
-// before the token, so copies of the old files still alert.
+// before the token, so copies of the old files still alert. The target is
+// saved first, so an interrupted run resumes it.
 func cmdRotatePath(args []string) {
 	cfg, err := requireConfig()
 	if err != nil {
 		fatal(err)
 	}
-	newBase, err := nextCallbackBase(cfg, flagValue(args, "--callback-base"))
-	if err != nil {
-		fatal(err)
+	newBase := cfg.NextCallbackBase
+	if requested := flagValue(args, "--callback-base"); requested != "" || newBase == "" {
+		if newBase, err = nextCallbackBase(cfg, requested); err != nil {
+			fatal(err)
+		}
 	}
-	probe, err := token.NewID("")
-	if err != nil {
-		fatal(err)
-	}
-	// An unregistered token raises no alert; a 404 means a proxy or route in
-	// front of the receiver does not forward the new path yet.
-	if err := httpGet(newBase + "/" + probe); err != nil {
+	// A 404 or redirect means a proxy or route in front of the receiver does
+	// not forward the new path yet.
+	if err := config.ProbeCallbackBase(newBase); err != nil {
 		fatal(fmt.Errorf("the receiver did not answer on the new path (%v); forward it first, or pass --callback-base", err))
 	}
 	m, err := manifest.Load()
 	if err != nil {
 		fatal(err)
+	}
+	cfg.APIBaseURL = cfg.APIBase()
+	cfg.NextCallbackBase = newBase
+	if err := cfg.Save(); err != nil {
+		fatal(fmt.Errorf("saving config: %w", err))
 	}
 
 	moved, failed := 0, 0
@@ -46,6 +49,9 @@ func cmdRotatePath(args []string) {
 			continue
 		}
 		content, err := repathContent(c.Content, c.ID, newBase)
+		if err == errSamePath {
+			continue
+		}
 		if err == nil {
 			err = bait.Replace(*c, content)
 		}
@@ -61,52 +67,62 @@ func cmdRotatePath(args []string) {
 		moved++
 	}
 
-	cfg.APIBaseURL = cfg.APIBase()
-	cfg.CallbackBase = newBase
+	cfg.CallbackBase, cfg.NextCallbackBase = newBase, ""
 	if err := cfg.Save(); err != nil {
 		fatal(fmt.Errorf("saving config: %w", err))
 	}
 	fmt.Printf("  ✓ new callback path saved; %d canary file(s) rewritten, same tokens\n", moved)
 	if failed > 0 {
-		fmt.Fprintf(os.Stderr, "  %d canary file(s) not rewritten. They still alert on the old path; re-plant them with `snare teardown --token <id>` and `snare plant`.\n", failed)
+		fmt.Fprintf(os.Stderr, "  %d canary file(s) not rewritten. They still alert on their old URL; re-plant them with `snare teardown --token <id>` and `snare plant`.\n", failed)
 		os.Exit(1)
 	}
 	fmt.Println("  Run `snare doctor --test` to confirm alerts arrive.")
 }
 
 // nextCallbackBase returns the callback base to move to: the operator's
-// choice, or a new random path on the current callback host.
+// choice, or a new random path, always on the current callback host so
+// tokens stay with the receiver that registered them.
 func nextCallbackBase(cfg *config.Config, requested string) (string, error) {
-	if requested != "" {
-		requested = strings.TrimSuffix(strings.TrimSpace(requested), "/")
-		if u, err := url.Parse(requested); err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return "", fmt.Errorf("invalid --callback-base %q: use http(s)://host[/path]", requested)
-		}
-		base, err := config.WithRandomPath(requested)
-		if err == nil {
-			err = config.CheckCallbackPath(base)
-		}
-		if err != nil {
-			return "", err
-		}
-		return base, bait.CheckCallbackURL(base)
-	}
 	cur, err := url.Parse(cfg.CallbackBase)
 	if err != nil {
 		return "", err
 	}
-	if api, _ := url.Parse(config.DefaultAPIBase); cur.Host == api.Host {
-		return "", fmt.Errorf("canaries on %s only answer under /c/; move to your assigned callback host with `snare disarm`, `snare init --force` and `snare arm`", api.Host)
+	var base string
+	if requested != "" {
+		requested = strings.TrimSuffix(strings.TrimSpace(requested), "/")
+		u, err := url.Parse(requested)
+		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return "", fmt.Errorf("invalid --callback-base %q: use http(s)://host[/path]", requested)
+		}
+		if u.Scheme != cur.Scheme || u.Host != cur.Host {
+			return "", fmt.Errorf("--callback-base must stay on %s://%s; to change receivers, disarm and enroll again", cur.Scheme, cur.Host)
+		}
+		if base, err = config.WithRandomPath(requested); err != nil {
+			return "", err
+		}
+	} else {
+		if api, _ := url.Parse(config.DefaultAPIBase); cur.Host == api.Host {
+			return "", fmt.Errorf("canaries on %s only answer under /c/; move to your assigned callback host with `snare disarm`, `snare init --force` and `snare arm`", api.Host)
+		}
+		seg, err := config.NewCallbackPath()
+		if err != nil {
+			return "", err
+		}
+		base = config.ParentBase(cfg.CallbackBase) + "/" + seg
 	}
-	seg, err := config.NewCallbackPath()
-	if err != nil {
+	if base == cfg.CallbackBase {
+		return "", fmt.Errorf("already on %s", base)
+	}
+	if err := config.CheckCallbackPath(base); err != nil {
 		return "", err
 	}
-	base := config.ParentBase(cfg.CallbackBase) + "/" + seg
 	return base, bait.CheckCallbackURL(base)
 }
 
-var plantedBasePattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*`)
+var (
+	plantedBasePattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*`)
+	errSamePath        = fmt.Errorf("already on this path")
+)
 
 // repathContent points every callback URL for id in content at newBase. The
 // old base must be on the same scheme and host, so a canary planted for
@@ -129,7 +145,7 @@ func repathContent(content, id, newBase string) (string, error) {
 		return "", fmt.Errorf("planted for %s, not the current receiver; re-plant it instead", oldBase)
 	}
 	if oldBase == newBase {
-		return "", fmt.Errorf("already on this path")
+		return "", errSamePath
 	}
 	from := strings.TrimPrefix(oldBase, o.Scheme+"://") + suffix
 	return strings.ReplaceAll(content, from, strings.TrimPrefix(newBase, n.Scheme+"://")+suffix), nil

@@ -284,6 +284,28 @@ func TestInit(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses a random path the receiver does not answer", func(t *testing.T) {
+		setupHome(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/devices" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"device_id":"d","callback_base":"https://edge.example.net/c"}`))
+		}))
+		defer srv.Close()
+		target, _ := url.Parse(srv.URL)
+		old := httpClient
+		httpClient = &http.Client{Timeout: time.Second, Transport: rewriteTransport{target}}
+		defer func() { httpClient = old }()
+		if cfg, err := Init("", "", false); err == nil {
+			t.Fatalf("Init succeeded: %+v", cfg)
+		}
+		if cfg, _ := Load(); cfg != nil {
+			t.Fatalf("config written: %+v", cfg)
+		}
+	})
+
 	t.Run("uses callback base from environment", func(t *testing.T) {
 		setupHome(t)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

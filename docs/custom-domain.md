@@ -14,9 +14,10 @@ suffix such as `/ssh`. `<path>` is a random segment chosen for each install
 when it enrolls, so installs share no fixed path. `<token>` is the canary's
 label and 32 random hex characters; it alone identifies the canary. Receivers
 accept any path of letters and digits (except `api`) in front of a token, so
-older installs whose path is `c` keep working. The callback host answers only
-callback requests and returns a plain `404` for everything else, including
-unknown tokens, so probing it reveals nothing about the receiver behind it.
+older installs whose path is `c` keep working. The callback host answers every
+callback-shaped request the same way, whether or not the token exists, and
+returns a plain `404` for everything else, so probing it reveals nothing about
+the receiver behind it.
 
 You have three choices, from least to most effort:
 
@@ -288,7 +289,7 @@ you pass `--label` to `snare arm`.
 
 | Variable | Effect at `snare init` and first `snare arm` |
 |---|---|
-| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. Without a path, each machine gets its own random one; with a path, that exact base is used, and its last segment must be letters and digits other than `api`. Unset, the hosted receiver assigns a host and the machine picks a random path. |
+| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. Without a path, each machine gets its own random one, and enrollment stops if the receiver does not answer it; with a path, that exact base is used, and its last segment must be letters and digits other than `api`. Unset, the hosted receiver assigns a host and the machine picks a random path. |
 | `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without its last path segment is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 

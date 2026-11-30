@@ -36,7 +36,9 @@ type Config struct {
 	CallbackBase string `json:"callback_base"`           // base of planted callback URLs
 	APIBaseURL   string `json:"api_base,omitempty"`      // receiver API; derived from CallbackBase when empty
 	WebhookURL   string `json:"webhook_url,omitempty"`   // optional local override
-	TestPending  bool   `json:"test_pending,omitempty"`  // last arm test alert failed; retry on next arm
+	// NextCallbackBase is the target of an unfinished `snare rotate --path`.
+	NextCallbackBase string `json:"next_callback_base,omitempty"`
+	TestPending      bool   `json:"test_pending,omitempty"` // last arm test alert failed; retry on next arm
 }
 
 // Load reads config.json. Returns (nil, nil) if not initialized.
@@ -131,8 +133,13 @@ func Init(callbackBase, webhookURL string, force bool) (*Config, error) {
 			callbackBase = strings.TrimSuffix(assigned, "/c")
 		}
 	}
-	if callbackBase, err = WithRandomPath(callbackBase); err != nil {
+	if withPath, err := WithRandomPath(callbackBase); err != nil {
 		return nil, err
+	} else if withPath != callbackBase {
+		if err := ProbeCallbackBase(withPath); err != nil {
+			return nil, fmt.Errorf("the receiver does not answer on a per-install path (%w); update it, or set SNARE_CALLBACK_BASE with a path it serves — nothing was written", err)
+		}
+		callbackBase = withPath
 	}
 
 	c := &Config{
@@ -213,6 +220,26 @@ func NewCallbackPath() (string, error) {
 		out[i] = alphabet[b[i+1]&31]
 	}
 	return string(out), nil
+}
+
+// ProbeCallbackBase checks that the receiver answers a callback under base
+// directly. The probe token is unregistered, so it raises no alert.
+func ProbeCallbackBase(base string) error {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	client := *httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(base + "/" + hex.EncodeToString(b))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // WithRandomPath appends a new random path to a callback base that has none.
