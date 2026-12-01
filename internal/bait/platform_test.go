@@ -64,10 +64,8 @@ func TestWindowsDefaultPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[Type]string{
-		TypeGCP:       filepath.Join(appData, "gcloud", "sa-prod-backup.json"),
-		TypePyPI:      filepath.Join(appData, "pip", "pip.ini"),
-		TypeTerraform: filepath.Join(appData, "terraform.rc"),
-		TypeAWSProc:   filepath.Join(home, ".aws", "config"),
+		TypeGCP:     filepath.Join(appData, "gcloud", "sa-prod-backup.json"),
+		TypeAWSProc: filepath.Join(home, ".aws", "config"),
 	}
 	for typ, path := range want {
 		got, err := DefaultPaths(typ)

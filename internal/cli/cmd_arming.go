@@ -28,7 +28,7 @@ var precisionTypes = []bait.Type{
 // selectEntry describes one row in the --select TUI.
 type selectEntry struct {
 	t    bait.Type
-	tier string // "precision", "high", "high-noisy", "medium", "low"
+	tier string // "precision" or "high"
 	path string // short description of where it plants
 }
 
@@ -44,15 +44,6 @@ var allSelectEntries = []selectEntry{
 	{bait.TypeAWS, "high", "~/.aws/config (endpoint_url)"},
 	{bait.TypeGCP, "high", "~/.config/gcloud/sa-*.json (token_uri)"},
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
-	// High-noisy: strong trigger, but global package config may fire during normal work
-	{bait.TypePyPI, "high-noisy", "~/.config/pip/pip.conf (extra-index-url) ⚠ side effect, deprecated"},
-	// Medium: dotenv-dependent, DNS-dependent, or needs explicit credential scanning
-	{bait.TypeMCP, "medium", "~/.cursor/mcp.json.bak (inert config)"},
-	{bait.TypeTerraform, "medium", "~/.terraformrc (network_mirror), deprecated"},
-	// Low: inert dotenv backups that fire only if something loads them explicitly
-	{bait.TypeOpenAI, "low", "~/.env.bak (inert backup, OPENAI_BASE_URL), deprecated"},
-	{bait.TypeAnthropic, "low", "~/.env.local.bak (inert backup, ANTHROPIC_BASE_URL), deprecated"},
-	{bait.TypeHuggingFace, "low", "~/.env.hf.bak (inert backup, HF_INFERENCE_ENDPOINT), deprecated"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
@@ -72,11 +63,8 @@ func runSelectTUI() ([]bait.Type, error) {
 
 	cursor := 0
 	tierColors := map[string]string{
-		"precision":  "\033[33m", // amber
-		"high":       "\033[32m", // green
-		"high-noisy": "\033[35m", // magenta
-		"medium":     "\033[36m", // cyan
-		"low":        "\033[90m", // grey
+		"precision": "\033[33m", // amber
+		"high":      "\033[32m", // green
 	}
 	reset := "\033[0m"
 	bold := "\033[1m"
@@ -210,7 +198,7 @@ By default, snare arm plants only the highest-signal canaries (awsproc, ssh, k8s
 These fire only on active credential use — near-zero false-positive risk.
 Running AI agents on this machine? Precision mode stays quiet during normal work
 unless a planted fake profile, host, cluster, repository, or package scope is actively used.
-Use --all to arm every non-deprecated canary type, or --select to pick interactively.
+Use --all to arm every canary type, or --select to pick interactively.
 
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
@@ -346,9 +334,9 @@ Naming tip:
 		armMode = "custom"
 		fmt.Printf("  Custom mode: planting %s\n", strings.Join(names, ", "))
 	case armAll:
-		armTypes = defaultAllCanaryTypes()
+		armTypes = allCanaryTypes
 		armMode = "full"
-		fmt.Printf("  Full mode: planting all %d non-deprecated canary types\n", len(armTypes))
+		fmt.Printf("  Full mode: planting all %d canary types\n", len(armTypes))
 	default:
 		fmt.Println("  Precision mode: planting active-use canaries only (awsproc, ssh, k8s, git, npm)")
 		fmt.Println("  These stay quiet unless a planted fake target is explicitly used.")
@@ -360,7 +348,6 @@ Naming tip:
 	unregistered := 0
 	moveFailed := 0
 	for _, bt := range armTypes {
-		warnIfDeprecated(bt)
 		params, err := buildParams(bt, label, cfg)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    ✗ %s: %v\n", bt, err)

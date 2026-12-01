@@ -41,14 +41,13 @@ A fresh canary showing `never fired` can be healthy. Use `snare scan`, `snare do
 
 ## What files Snare touches
 
-`snare arm` defaults to precision mode and plants `awsproc`, `ssh`, `k8s`, `git`, and `npm`. `snare arm --all` expands to every supported canary type except deprecated ones (`openai`, `anthropic`, `huggingface`, `pypi`, `terraform`).
+`snare arm` defaults to precision mode and plants `awsproc`, `ssh`, `k8s`, `git`, and `npm`. `snare arm --all` adds `aws`, `gcp`, and `pypi-upload`.
 
 | Scope | Examples | Notes |
 |---|---|---|
 | Local Snare state | `config.json` and an encrypted manifest in a plain-named folder under the user config directory (`snare config` prints it); the suggested names are public | Created with restrictive permissions. Manifest records exact bytes written for safe teardown. |
 | Precision canaries | `~/.aws/config`, `~/.ssh/config`, `~/.kube/<name>.yaml`, `~/.gitconfig`, `~/.npmrc` | Default mode. Designed to fire on active use, not passive reads. |
-| Package/tool canaries | `~/.config/pip/pip.conf`, `~/.pypirc`, `~/.terraformrc` | Use selectively. The pip extra-index canary may fire during normal developer workflows. |
-| SDK/app canaries | dotenv files and vendor-adjacent configs for OpenAI, Anthropic, GCP, Hugging Face, and MCP | These depend on how the target agent or tool consumes local config. |
+| Opt-in canaries | `~/.aws/config` (`aws`), `~/.config/gcloud/sa-*.json`, `~/.pypirc` or an inert backup | Fire on explicit use of the named profile, service account, or repository. |
 
 Teardown is content-matched: Snare removes the exact bytes it wrote and does not rewrite unrelated credentials in the same file. Use `snare teardown --dry-run`, `snare disarm`, or `snare disarm --purge` during evaluation cleanup.
 

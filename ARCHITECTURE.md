@@ -110,12 +110,6 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `aws` | `~/.aws/config` | `endpoint_url` redirect | Named-profile AWS SDK/CLI call | High |
 | `gcp` | `~/.config/gcloud/sa-*.json` | `token_uri` redirect | GCP OAuth token refresh | High |
 | `pypi-upload` | `~/.pypirc` or inert backup | named upload repository | Explicit internal-repository upload | High |
-| `pypi` | `~/.config/pip/pip.conf` | `extra-index-url` | `pip install` (queries all indexes) | High-noisy |
-| `mcp` | vendor-adjacent inert JSON backup | Streamable HTTP transport URL | Explicit MCP client `initialize` request | Medium |
-| `terraform` | `~/.terraformrc` | provider network mirror | `terraform init` for fake namespace | Medium |
-| `openai` | `~/.env.bak` | `OPENAI_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
-| `anthropic` | `~/.env.local.bak` | `ANTHROPIC_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
-| `huggingface` | `~/.env.hf.bak` | `HF_INFERENCE_ENDPOINT` redirect | Agent loads dotenv and uses inference | Low |
 
 On Windows, `~` is `%USERPROFILE%`, and the `gcp`, `pypi` and `terraform` canaries use their `%APPDATA%` locations instead.
 
@@ -236,10 +230,6 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 |---|---|
 | AWS Key ID | `AKIA` + 16 uppercase alphanumeric |
 | AWS Secret | 40 chars, base64 charset |
-| GitHub PAT | `ghp_` + 36 alphanumeric |
-| Stripe live key | `sk_live_` + 24 chars |
-| OpenAI key | `sk-proj-` + 48 alphanumeric |
-| Anthropic key | `sk-ant-api03-` + 48 chars |
 | GCP client email | `{name}@{project}.iam.gserviceaccount.com` |
 | Canary token ID | `{label}-` + 32 hex chars (128-bit random) |
 | Device ID | `dev-` + 32 hex chars (128-bit random, server-assigned) |
