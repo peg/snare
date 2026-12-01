@@ -1153,6 +1153,8 @@ func TestPlantRefusesDotfileManagedTargets(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
 	dotfiles := filepath.Join(home, "dotfiles", "ssh")
 	if err := os.MkdirAll(dotfiles, 0700); err != nil {
 		t.Fatal(err)
