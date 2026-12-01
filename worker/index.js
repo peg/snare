@@ -927,16 +927,15 @@ function decoyResponse(request, rest) {
   }
   if (/^(?:npm|pnpm|yarn)\//i.test(ua)) return json({ error: "Unauthorized" }, 401);
   if (AWS_CLIENT.test(ua) || /^AWS4-HMAC-SHA256 /.test(request.headers.get("authorization") || "")) return awsDenied(request);
-  // URL scanners (TruffleHog) and Git first fetch a credentialed URL without
-  // credentials. A Basic challenge there, and 200 with credentials, is what
-  // makes a scanner report the planted URL as live.
+  // TruffleHog tests a credentialed URL with and without its credentials and
+  // reports it live when only the uncredentialed fetch is challenged.
   if (request.method === "GET" && /^\/?$/.test(rest) && BASIC_PROBE.test(ua) && !request.headers.has("authorization")) {
     return new Response("401 Unauthorized\n", { status: 401, headers: { "www-authenticate": 'Basic realm="Restricted"',
       "content-type": "text/plain; charset=utf-8", "cache-control": "no-store, max-age=0", "x-content-type-options": "nosniff" } });
   }
   return gif();
 }
-const BASIC_PROBE = /^(?:TruffleHog|git\/)/i;
+const BASIC_PROBE = /^TruffleHog\b/i;
 
 // An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
 // query and XML services the STS-style 403.

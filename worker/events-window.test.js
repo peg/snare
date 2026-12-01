@@ -132,7 +132,7 @@ describe("proof correlation", () => {
       expect((await (await readEvents(env)).json()).events).toHaveLength(1);
       replies.push([resp.status, resp.headers.get("www-authenticate")]);
     }
-    expect(replies).toEqual([[401, 'Basic realm="Restricted"'], [200, null], [401, 'Basic realm="Restricted"'], [200, null]]);
+    expect(replies).toEqual([[401, 'Basic realm="Restricted"'], [200, null], [200, null], [200, null]]);
   });
 
   it("answers AWS clients with an STS-style 403", async () => {
