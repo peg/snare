@@ -106,8 +106,7 @@ func New(cfg Config) (*Server, error) {
 
 // routes wires all HTTP handlers.
 func (s *Server) routes() {
-	// Unauthenticated: canary callbacks and health
-	s.mux.HandleFunc("/c/", s.handleCanary)
+	// Unauthenticated: health, and canary callbacks under "/" below
 	s.mux.HandleFunc("/health", s.handleHealth)
 
 	// Device enrollment uses an operator token. Remaining device API calls use
@@ -125,7 +124,14 @@ func (s *Server) routes() {
 	// Dashboard: authenticated by session cookie or Bearer token (operator-level access)
 	s.mux.HandleFunc("/api/dashboard/alerts", s.requireDashboardAuth(s.handleDashboardAlerts))
 	s.mux.HandleFunc("/api/dashboard/devices", s.requireDashboardAuth(s.handleDashboardDevices))
-	s.mux.HandleFunc("/", s.requireDashboardAuth(s.handleDashboard))
+	dashboard := s.requireDashboardAuth(s.handleDashboard)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if prefixed, _, _ := splitCallbackPath(r.URL.Path); prefixed {
+			s.handleCanary(w, r)
+			return
+		}
+		dashboard(w, r)
+	})
 }
 
 // sessionMAC returns the expected session cookie value for the current server instance.

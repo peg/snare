@@ -28,7 +28,7 @@ Generic endpoints receive a JSON object shaped like this:
   "request": {
     "method": "GET",
     "user_agent": "Boto3/1.34.46 md/Botocore#1.34.46",
-    "path": "/c/agent-prod-admin-2026-abc123",
+    "path": "/k3vq7z2m/agent-prod-admin-2026-0f4c9a1e7b2d4c6e8a0b1c2d3e4f5a6b",
     "sdk_hints": {
       "amzSdkRequest": null,
       "amzTarget": null,

@@ -1371,3 +1371,43 @@ func TestTamperRotationKeepsOlderTokenAfterLabelChange(t *testing.T) {
 		t.Fatalf("real webhook pushed past the cap: %v", rt.urls)
 	}
 }
+
+func TestCallbackRoutesUnderAnyInstallPath(t *testing.T) {
+	s := testDashServer(t)
+	s.runAsync = func(fn func()) { fn() }
+	if err := s.db.createDevice("dev-path", "secret0000000000000000000000001"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "path-token-abc123"
+	if err := s.db.upsertToken(tokenReg{TokenID: token, DeviceID: "dev-path", WebhookURL: "use-global", CanaryType: "ssh", RegisteredAt: "2026-11-30T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	proof := strings.Repeat("a", 32)
+	for _, p := range []string{"/c/" + token, "/k3vq7z2m/" + token + "/ssh", "/Q9/" + token + "/proof/" + proof + "/api/v1"} {
+		rr := httptest.NewRecorder()
+		s.mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, p, nil))
+		if rr.Code != http.StatusOK && rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: %d", p, rr.Code)
+		}
+	}
+	events, err := s.db.recentEvents(10)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("events = %d, %v", len(events), err)
+	}
+	if got := callbackProofID("/Q9/" + token + "/proof/" + proof + "/api/v1"); got != proof {
+		t.Fatalf("proof id = %q", got)
+	}
+
+	// Unknown tokens and malformed paths answer alike whatever the path, and
+	// the API, dashboard and single-segment paths keep their own handlers.
+	for p, want := range map[string]int{
+		"/c/!!": 404, "/k3vq7z2m/!!": 404, "/k3vq7z2m/": 404, "/a-b/" + token: 401,
+		"/api/" + token: 401, "/": 401, "/health": 200,
+	} {
+		rr := httptest.NewRecorder()
+		s.mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, p, nil))
+		if rr.Code != want {
+			t.Fatalf("%s: %d, want %d", p, rr.Code, want)
+		}
+	}
+}

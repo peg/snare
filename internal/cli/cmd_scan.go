@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/peg/snare/internal/bait"
+	"github.com/peg/snare/internal/config"
 	"github.com/peg/snare/internal/manifest"
 	"github.com/peg/snare/internal/state"
 )
@@ -38,8 +40,29 @@ type OrphanResult struct {
 	URL  string
 }
 
-// canaryURLPattern matches planted callback URLs on any receiver host.
-var canaryURLPattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/c/(?:[a-z0-9-]+-)?[0-9a-f]{32}(?:/[A-Za-z0-9._~/-]*)?`)
+// canaryURLPattern matches planted callback URLs: a host, a path segment, and
+// a token. Only /c/ URLs or URLs on this install's callback host count, so
+// ordinary hex-bearing URLs (avatars, commits) are not reported.
+var canaryURLPattern = regexp.MustCompile(`https?://([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9]{1,64})/(?:[a-z0-9-]+-)?[0-9a-f]{32}\b(?:/[A-Za-z0-9._~/-]*)?`)
+
+func findCanaryURL(content string, hosts map[string]bool) string {
+	for _, m := range canaryURLPattern.FindAllStringSubmatch(content, -1) {
+		if m[2] == "c" || hosts[strings.ToLower(m[1])] {
+			return m[0]
+		}
+	}
+	return ""
+}
+
+func callbackHosts() map[string]bool {
+	hosts := map[string]bool{}
+	if cfg, err := config.Load(); err == nil && cfg != nil {
+		if u, err := url.Parse(cfg.CallbackBase); err == nil && u.Host != "" {
+			hosts[strings.ToLower(u.Host)] = true
+		}
+	}
+	return hosts
+}
 
 // ScanManifest checks each active canary against disk and returns categorised results.
 // It does NOT scan for orphans (that requires filesystem walking — see ScanForOrphans).
@@ -99,6 +122,7 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 
 	// Build a set of active canary (path, id) pairs for fast lookup
 	active := m.Active()
+	hosts := callbackHosts()
 	covered := make(map[pathID]bool, len(active))
 	for _, c := range active {
 		covered[pathID{c.Path, c.ID}] = true
@@ -178,7 +202,7 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 				}
 				if !seen[path] {
 					seen[path] = true
-					orphans = append(orphans, checkFileForOrphans(path, covered, active)...)
+					orphans = append(orphans, checkFileForOrphans(path, covered, active, hosts)...)
 				}
 				return nil
 			})
@@ -186,7 +210,7 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 				continue
 			}
 		} else {
-			orphans = append(orphans, checkFileForOrphans(scanPath, covered, active)...)
+			orphans = append(orphans, checkFileForOrphans(scanPath, covered, active, hosts)...)
 		}
 	}
 
@@ -195,14 +219,14 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 
 // checkFileForOrphans reads a file and returns any snare canary URLs found
 // that don't correspond to a known active canary entry.
-func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest.Canary) []OrphanResult {
+func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest.Canary, hosts map[string]bool) []OrphanResult {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
 	content := string(data)
-	url := canaryURLPattern.FindString(content)
-	if url == "" {
+	found := findCanaryURL(content, hosts)
+	if found == "" {
 		return nil
 	}
 
@@ -213,7 +237,7 @@ func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest
 		}
 	}
 
-	return []OrphanResult{{Path: path, URL: url}}
+	return []OrphanResult{{Path: path, URL: found}}
 }
 
 // cmdScan checks each active canary against disk and reports status.

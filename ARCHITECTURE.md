@@ -45,7 +45,7 @@ Deployed at `snare.sh`. Receives callbacks when bait is accessed.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET/POST` | `/c/{token}[/*]` | None | Canary callback — fires alert; replies like the real service for AWS, kubectl and npm clients, otherwise a 1×1 GIF |
+| `GET/POST` | `/{path}/{token}[/*]` | None | Canary callback — fires alert; replies like the real service for AWS, kubectl and npm clients, otherwise a 1×1 GIF |
 | `POST` | `/api/devices` | None (first-time) | Create server-assigned device ID |
 | `POST` | `/api/register` | Bearer device_secret | Register webhook + metadata for a token |
 | `POST` | `/api/revoke` | Bearer device_secret | Remove a token registration |
@@ -58,7 +58,7 @@ Device secret is generated client-side (`crypto/rand`, 32 bytes) during `snare i
 
 Device IDs are server-assigned via `POST /api/devices` — clients cannot choose or squat IDs. Falls back to local random ID if server is unreachable at init time.
 
-`/c/{token}` has **no auth** by design — SDKs and tools must hit this URL without knowing it's a canary.
+`{path}` is a random segment chosen per install at enrollment (`c` on older installs). Receivers accept any segment of letters and digits other than `api`, so the token alone identifies the canary and the path only keeps installs from sharing a URL shape. The callback route has **no auth** by design — SDKs and tools must hit this URL without knowing it's a canary.
 
 **KV namespace: `snare-events`**
 
@@ -76,7 +76,7 @@ Device IDs are server-assigned via `POST /api/devices` — clients cannot choose
 
 **Rate limiting:**
 - `/api/*` — 30 requests/minute per IP
-- `/c/{token}` — 10 alerts/minute per token (prevents alert flooding if token ID leaks)
+- Callbacks — 10 alerts/minute per token (prevents alert flooding if token ID leaks)
 
 **Webhook delivery:**
 
@@ -251,7 +251,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Privacy Guarantees
 
-**Callback traffic (`/c/{token}`):**
+**Callback traffic (`/{path}/{token}`):**
 - Request body is **never read, stored, or forwarded** — worker returns the response before consuming the body
 - Canary callbacks may carry real credentials or sensitive data in their body; the worker is deliberately body-blind
 - Only header-derived metadata is stored: IP, user agent, method, path, country, ASN
@@ -273,7 +273,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
 
-3. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment, and self-hosters can use their own domain. See [docs/custom-domain.md](docs/custom-domain.md).
+3. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment and a random path per install, and self-hosters can use their own domain. The token keeps a recognizable shape (label and 32 hex characters). See [docs/custom-domain.md](docs/custom-domain.md).
 
 4. **GitHub/Stripe canaries are weaker** — these don't redirect SDK calls; they rely on agents following embedded URLs. A sophisticated attacker inspecting credentials before use may not trigger them.
 

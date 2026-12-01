@@ -565,8 +565,15 @@ describe("callback registration boundary", () => {
       expect(response.status).toBe(404);
       expect(await response.text()).toBe("not found");
     }
-    const callback = await worker.fetch(new Request("https://edge.example.net/c/tok_neutral0001/ssh"), env, ctx);
-    expect(callback.headers.get("content-type")).toBe("image/gif");
+    for (const path of ["/api/tok_neutral0001", "/k3vq7z2m/!!", "/k3vq7z2m/", "/a-b/tok_neutral0001"]) {
+      const response = await worker.fetch(new Request(`https://edge.example.net${path}`), env, ctx);
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe("not found");
+    }
+    for (const installPath of ["c", "k3vq7z2m"]) {
+      const callback = await worker.fetch(new Request(`https://edge.example.net/${installPath}/tok_neutral0001/ssh`), env, ctx);
+      expect(callback.headers.get("content-type")).toBe("image/gif");
+    }
     expect((await worker.fetch(new Request("https://snare.sh/health"), env, ctx)).status).toBe(200);
   });
 

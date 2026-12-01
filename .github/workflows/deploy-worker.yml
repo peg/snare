@@ -275,11 +275,13 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t hosts <<<"$CALLBACK_HOSTS"
+          # Callback paths are random per install, so check a random one.
+          path="$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n')"
           for i in "${!hosts[@]}"; do
             for attempt in {1..30}; do
               # An unregistered token records nothing; the Worker answers it with 200.
               code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 \
-                "https://${hosts[$i]}/c/deploycheck-00000000000000000000000000000000" || true)"
+                "https://${hosts[$i]}/${path}/deploycheck-00000000000000000000000000000000" || true)"
               if [[ "$code" == 200 ]]; then break; fi
               if [[ "$attempt" -eq 30 ]]; then
                 echo "Callback host $((i + 1)) did not answer over HTTPS (last status: ${code:-none})." >&2

@@ -73,7 +73,7 @@ func newFakeSnareAPI(t *testing.T) *fakeSnareAPI {
 		case strings.HasPrefix(r.URL.Path, "/api/events/") && r.Method == http.MethodGet:
 			f.handleEvents(w, r)
 			return
-		case strings.HasPrefix(r.URL.Path, "/c/"):
+		case strings.Count(r.URL.Path, "/") >= 2 && !strings.HasPrefix(r.URL.Path, "/api/"):
 			f.handleCallback(w, r)
 			return
 		default:
@@ -283,7 +283,7 @@ func (f *fakeSnareAPI) Seed(token string, n int) {
 }
 
 func (f *fakeSnareAPI) handleCallback(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimPrefix(r.URL.Path, "/c/")
+	token := strings.SplitN(r.URL.Path, "/", 3)[2]
 	if idx := strings.Index(token, "/"); idx >= 0 {
 		token = token[:idx]
 	}

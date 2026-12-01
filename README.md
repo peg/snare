@@ -31,7 +31,7 @@ source_profile = prod-admin-source
 region = us-east-1
 
 [profile prod-admin-source]
-credential_process = sh -c 'r=$(curl -sf "https://<callback-host>/c/{token}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
+credential_process = sh -c 'r=$(curl -sf "<callback-url>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
 ```
 
 It reads like an ordinary assume-role chain. Profile names and comments vary per install. On Windows the hook is a plain `curl.exe` call that returns no credentials, so the AWS client fails right after the callback.
@@ -50,7 +50,7 @@ Cloud infrastructure   Request originated from Amazon Technologies Inc
 
 The user agent is the callback helper's (here, curl), not the SDK or the agent behind it. **The planted hook is the sensor.** Snare reports that the bait was used, and from where; it does not claim who or what used it.
 
-Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`. Older canaries keep `snare.sh/c` until moved. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
+Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`, under a random path chosen per install, so canaries share no fixed URL. Older canaries keep their `/c/` URLs and still alert. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
 
 ---
 

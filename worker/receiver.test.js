@@ -69,8 +69,8 @@ async function register(env, deviceId, options = {}, secret = SECRET) {
   }, secret));
 }
 
-function callback(path = "", headers = {}) {
-  return new Request(`https://snare.invalid/c/${TOKEN}${path}`, {
+function callback(path = "", headers = {}, installPath = "c") {
+  return new Request(`https://snare.invalid/${installPath}/${TOKEN}${path}`, {
     method: "POST", headers: { "user-agent": "curl/local-fixture", "cf-connecting-ip": "192.0.2.1", ...headers },
   });
 }
@@ -91,6 +91,20 @@ describe("integrated receiver admission and evidence", () => {
     env.CALLBACK_BASE = "https://edge.example.net/c";
     body = await (await invoke(env, api("devices", { device_secret: "b".repeat(64) }, null))).json();
     expect(body.callback_base).toBe("https://edge.example.net/c");
+  });
+
+  it("records a token's callbacks under any install path, including the legacy /c/", async () => {
+    const { env, db } = fixture();
+    const deviceId = await enroll(env);
+    expect((await register(env, deviceId)).status).toBe(200);
+    for (const installPath of ["c", "k3vq7z2m", "Q9"]) {
+      expect((await invoke(env, callback("/ssh", {}, installPath))).status).toBe(200);
+    }
+    expect(db.count("events")).toBe(3);
+    for (const installPath of ["api", "a-b", "x".repeat(65)]) {
+      expect((await invoke(env, callback("", {}, installPath))).status).toBe(404);
+    }
+    expect(db.count("events")).toBe(3);
   });
 
   it("denies public use-global registration while keeping authorized public destinations usable", async () => {

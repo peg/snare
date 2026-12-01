@@ -201,7 +201,7 @@ func TestEventsAreOrderedAndProofFilterPrecedesLimit(t *testing.T) {
 		t.Fatalf("proof was hidden or misclassified: %d %s", rec.Code, rec.Body.String())
 	}
 	for _, invalid := range []string{"short", strings.Repeat("A", 32), strings.Repeat("a", 33)} {
-		if got := callbackProofID(token, "/c/"+token+"/proof/"+invalid); got != "" {
+		if got := callbackProofID("/c/" + token + "/proof/" + invalid); got != "" {
 			t.Fatalf("accepted invalid callback proof %q", got)
 		}
 		if rec := maintenanceRequest(s, http.MethodGet, "/api/events/"+token+"?proof_id="+invalid, "", secret); rec.Code != 400 {

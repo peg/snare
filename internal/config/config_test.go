@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -243,11 +244,10 @@ func TestInit(t *testing.T) {
 
 	t.Run("uses the callback base the hosted receiver assigns", func(t *testing.T) {
 		for body, want := range map[string]string{
-			`{"device_id":"d","callback_base":"https://edge.example.net/c"}`: "https://edge.example.net/c",
-			`{"device_id":"d","callback_base":"http://edge.example.net/c"}`:  DefaultAPIBase + "/c",
-			`{"device_id":"d","callback_base":"https://u:p@x/c"}`:            DefaultAPIBase + "/c",
-			`{"device_id":"d","callback_base":"https://x/c$(id)"}`:           DefaultAPIBase + "/c",
-			`{"device_id":"d","callback_base":"https://x/hooks"}`:            DefaultAPIBase + "/c",
+			`{"device_id":"d","callback_base":"http://edge.example.net/c"}`: DefaultAPIBase + "/c",
+			`{"device_id":"d","callback_base":"https://u:p@x/c"}`:           DefaultAPIBase + "/c",
+			`{"device_id":"d","callback_base":"https://x/c$(id)"}`:          DefaultAPIBase + "/c",
+			`{"device_id":"d","callback_base":"https://x/hooks"}`:           DefaultAPIBase + "/c",
 		} {
 			setupHome(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
@@ -260,6 +260,47 @@ func TestInit(t *testing.T) {
 			if err != nil || cfg.CallbackBase != want || cfg.APIBase() != DefaultAPIBase {
 				t.Fatalf("%s: cfg=%+v err=%v, want callback %q", body, cfg, err, want)
 			}
+		}
+	})
+
+	t.Run("gives an assigned callback host a random path", func(t *testing.T) {
+		want := regexp.MustCompile(`^https://edge\.example\.net/[a-z2-7]{8,11}$`)
+		seen := map[string]bool{}
+		for range 3 {
+			setupHome(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"device_id":"d","callback_base":"https://edge.example.net/c"}`))
+			}))
+			target, _ := url.Parse(srv.URL)
+			old := httpClient
+			httpClient = &http.Client{Timeout: time.Second, Transport: rewriteTransport{target}}
+			cfg, err := Init("", "", false)
+			httpClient = old
+			srv.Close()
+			if err != nil || !want.MatchString(cfg.CallbackBase) || cfg.APIBase() != DefaultAPIBase || seen[cfg.CallbackBase] {
+				t.Fatalf("cfg=%+v err=%v", cfg, err)
+			}
+			seen[cfg.CallbackBase] = true
+		}
+	})
+
+	t.Run("falls back to /c when the receiver does not answer a random path", func(t *testing.T) {
+		setupHome(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/devices" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"device_id":"d","callback_base":"https://edge.example.net/c"}`))
+		}))
+		defer srv.Close()
+		target, _ := url.Parse(srv.URL)
+		old := httpClient
+		httpClient = &http.Client{Timeout: time.Second, Transport: rewriteTransport{target}}
+		defer func() { httpClient = old }()
+		cfg, err := Init("", "", false)
+		if err != nil || cfg.CallbackBase != "https://edge.example.net/c" || cfg.APIBase() != DefaultAPIBase {
+			t.Fatalf("cfg=%+v err=%v", cfg, err)
 		}
 	})
 
@@ -285,6 +326,8 @@ func TestInit(t *testing.T) {
 			{"https://canary.example.com/c", "", "https://canary.example.com/c", "https://canary.example.com"},
 			{"https://canary.example.com/c/", "", "https://canary.example.com/c", "https://canary.example.com"},
 			{"https://edge.example.com/c", "https://ops.example.com/", "https://edge.example.com/c", "https://ops.example.com"},
+			{"https://canary.example.com/k3vq7z2m", "", "https://canary.example.com/k3vq7z2m", "https://canary.example.com"},
+			{"https://canary.example.com/sub/k3vq7z2m", "", "https://canary.example.com/sub/k3vq7z2m", "https://canary.example.com/sub"},
 		} {
 			setupHome(t)
 			fakeManagedEnrollment(t)
@@ -298,8 +341,17 @@ func TestInit(t *testing.T) {
 				t.Fatalf("Init(%q, %q) = %q, %q", tt.callback, tt.api, cfg.CallbackBase, cfg.APIBase())
 			}
 		}
+		setupHome(t)
+		fakeManagedEnrollment(t)
+		t.Setenv("SNARE_CALLBACK_BASE", "https://canary.example.com/")
+		t.Setenv("SNARE_API_BASE", "")
+		cfg, err := Init("", "", false)
+		if err != nil || !regexp.MustCompile(`^https://canary\.example\.com/[a-z2-7]{8,11}$`).MatchString(cfg.CallbackBase) || cfg.APIBase() != "https://canary.example.com" {
+			t.Fatalf("bare origin: cfg=%+v err=%v", cfg, err)
+		}
 		for _, bad := range [][2]string{
 			{"ftp://x/c", ""}, {"https:///c", ""}, {"https://u:p@x/c", ""}, {"https://x/c?q=1", ""},
+			{"https://x/api", ""}, {"https://x/snare-cb", ""}, {"https://x/a.b", ""},
 			{"", "https://ops.example.com"}, {"https://edge.example.com/c", DefaultAPIBase},
 		} {
 			setupHome(t)
@@ -562,5 +614,38 @@ func TestRegisterDeviceWithServer(t *testing.T) {
 				t.Fatalf("registerDeviceWithServer() error = %v", err)
 			}
 		})
+	}
+}
+
+func TestCallbackPaths(t *testing.T) {
+	seg := regexp.MustCompile(`^[a-z2-7]{8,11}$`)
+	seen, lengths := map[string]bool{}, map[int]bool{}
+	for range 200 {
+		p, err := NewCallbackPath()
+		if err != nil || !seg.MatchString(p) || seen[p] {
+			t.Fatalf("NewCallbackPath() = %q, %v (seen %v)", p, err, seen[p])
+		}
+		seen[p], lengths[len(p)] = true, true
+	}
+	if len(lengths) < 3 {
+		t.Fatalf("path lengths do not vary: %v", lengths)
+	}
+	for in, want := range map[string]string{
+		"https://x.example/c":        "https://x.example",
+		"https://x.example/sub/c":    "https://x.example/sub",
+		"http://x.example:8080/abcd": "http://x.example:8080",
+		"https://x.example":          "https://x.example",
+	} {
+		if got := ParentBase(in); got != want {
+			t.Fatalf("ParentBase(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, kept := range []string{"https://x.example/c", "https://x.example/custom"} {
+		if got, _ := WithRandomPath(kept); got != kept {
+			t.Fatalf("WithRandomPath(%q) = %q", kept, got)
+		}
+	}
+	if got, _ := WithRandomPath("https://x.example"); !regexp.MustCompile(`^https://x\.example/[a-z2-7]{8,11}$`).MatchString(got) {
+		t.Fatalf("WithRandomPath(origin) = %q", got)
 	}
 }
