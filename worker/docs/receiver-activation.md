@@ -30,7 +30,9 @@ Each override may be at most ten times its default (retention at most 30 days),
 and a per-device bound may not exceed its global bound. New devices have their
 own pool so enrolling throwaway devices cannot use up the allowance of
 established ones. Devices that register no token within 30 days are deleted.
-A refused event logs `EVENT_ADMISSION_LIMITED`; alert on it in Workers Logs.
+A refused event logs `CALLBACK_DROPPED reason=event_admission_limited`; alert on
+it in Workers Logs. At the defaults a week of admitted events (8,400) fits in
+retention; overrides that raise daily events should raise `retainedEvents` too.
 
 Global totals live in a trigger-maintained `counts` table, so an admission check
 reads a few rows regardless of how many devices, tokens or events are stored.

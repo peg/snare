@@ -152,8 +152,8 @@ uses `edge.example.com` for callbacks and `ops.example.com` for the API.
    `snare arm` re-enrolls a device. Enrollment is
    limited to 3 requests per minute from one address.
 
-[Receiver activation](receiver-activation.md) explains the storage limits and
-[abuse controls](cloudflare-abuse-controls.md) explains enrollment modes and
+[Receiver activation](../worker/docs/receiver-activation.md) explains the storage limits and
+[abuse controls](../worker/docs/cloudflare-abuse-controls.md) explains enrollment modes and
 rate limits.
 
 ## Option B: `snare serve` on your own server

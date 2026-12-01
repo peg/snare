@@ -33,7 +33,7 @@ internal/token/            crypto/rand key generation per canary type
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
 - `sealed` — the manifest: each canary's path, mode, exact content and timestamps, encrypted with AES-256-GCM (0600). An older plaintext `manifest.json` is folded in on the next run and replaced by a stub that makes older binaries refuse to run.
 - `sealed.key` — the 32-byte manifest key, made on first save (0600)
-- `backups/` — pre-plant copies of files a canary was appended to, removed on teardown
+- `backups/` — a copy of a file taken while a canary is appended to it, deleted once the write succeeds
 
 Nothing is stored server-side except event metadata and webhook registrations.
 
@@ -60,7 +60,7 @@ Device IDs are server-assigned via `POST /api/devices` — clients cannot choose
 
 `{path}` is a random segment chosen per install at enrollment (`c` on older installs). Receivers accept any segment of letters and digits other than `api`, so the token alone identifies the canary and the path only keeps installs from sharing a URL shape. The callback route has **no auth** by design — SDKs and tools must hit this URL without knowing it's a canary.
 
-**Storage:** D1 (`SNARE_DB`, schema in `worker/migrations/`) holds devices, token ownership (revoked tokens keep their owner), events, the delivery outbox and attempt records, and trigger-maintained quota counters. Without `SNARE_DB` the API, health and callback routes return 503. See [receiver activation](docs/receiver-activation.md) for admission bounds and retention.
+**Storage:** D1 (`SNARE_DB`, schema in `worker/migrations/`) holds devices, token ownership (revoked tokens keep their owner), events, the delivery outbox and attempt records, and trigger-maintained quota counters. Without `SNARE_DB` the API, health and callback routes return 503. See [receiver activation](worker/docs/receiver-activation.md) for admission bounds and retention.
 
 **Event JSON fields:** `token`, `is_test`, `timestamp`, `ip`, `userAgent`, `method`, `path`, `country`, `city`, `asn`, `asnOrg`, `botScore`, `sdkHints`
 
@@ -82,7 +82,7 @@ for durable delivery. The current Worker has no queue binding, does not enqueue
 messages, and continues to use the direct flow above. The queue topology,
 privacy boundary, retry policy, self-hosting constraint, and activation gates
 are documented in
-[Durable webhook delivery](docs/webhook-delivery.md).
+[Durable webhook delivery](worker/docs/webhook-delivery.md).
 
 Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cloudflare Worker `WEBHOOK_SIGNING_SECRET` secret is configured. Receivers can verify alerts came from the configured Snare callback deployment.
 
@@ -222,7 +222,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 | AWS Key ID | `AKIA` + 16 uppercase alphanumeric |
 | AWS Secret | 40 chars, base64 charset |
 | GCP client email | `{name}@{project}.iam.gserviceaccount.com` |
-| Canary token ID | `{label}-` + 32 hex chars (128-bit random) |
+| Canary token ID | 32 hex chars (128-bit random) |
 | Device ID | `dev-` + 32 hex chars (128-bit random, server-assigned) |
 | Device secret | 64 hex chars (256-bit random, client-generated) |
 
@@ -250,11 +250,9 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Known Limitations
 
-1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Mitigation: protect the state folder with file integrity monitoring.
+1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or watch for the edits snare makes. Mitigation: protect the state folder with file integrity monitoring.
 
-2. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment and a random path per install, and self-hosters can use their own domain. The token keeps a recognizable shape (label and 32 hex characters). See [docs/custom-domain.md](docs/custom-domain.md).
-
-3. **GitHub/Stripe canaries are weaker** — these don't redirect SDK calls; they rely on agents following embedded URLs. A sophisticated attacker inspecting credentials before use may not trigger them.
+2. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment and a random path per install, and self-hosters can use their own domain. The token is 32 hex characters, and the receiver gives the same reply for registered and unknown tokens. See [docs/custom-domain.md](docs/custom-domain.md).
 
 ---
 
