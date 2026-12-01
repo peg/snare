@@ -237,22 +237,8 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
 ## Moving existing canaries
 
 Canaries keep the URL they were planted with. To give a machine a new random
-path on the same receiver, for example one enrolled with `/c`:
-
-```sh
-snare rotate --path
-snare doctor --test
-```
-
-It checks that the receiver answers on the new path, then rewrites each
-canary's URL in place. Tokens do not change, so copies of the old files still
-alert. If a proxy sits in front of `snare serve`, let it forward any callback
-path first (step 2b), or pass the path it forwards with
-`--callback-base https://edge.example.com/<path>`. Hosted canaries on
-`snare.sh/c` cannot change path there; move them to the neutral host as below.
-
-To move a machine to a new receiver, remove the canaries, enroll against the
-new receiver and plant again:
+path, or move it to a new receiver, remove the canaries, enroll again and plant
+again:
 
 ```sh
 snare disarm
@@ -280,7 +266,7 @@ The path differs per install, but the token still has a shape: a label and 32
 hex characters, often followed by a short suffix such as `/ssh`. A neutral or
 private host and a random path defeat a search for a known host or path, not a
 search for that token shape. Canaries planted before per-install paths keep
-`/c/` until `snare rotate --path` moves them, and the receivers still accept
+`/c/` until they are planted again, and the receivers still accept
 `/c/` for them; they answer it exactly like any other path, so it reveals
 nothing to someone probing the host. The label is the machine's hostname unless
 you pass `--label` to `snare arm`.
@@ -289,7 +275,7 @@ you pass `--label` to `snare arm`.
 
 | Variable | Effect at `snare init` and first `snare arm` |
 |---|---|
-| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. Without a path, each machine gets its own random one, and enrollment stops if the receiver does not answer it; with a path, that exact base is used, and its last segment must be letters and digits other than `api`. Unset, the hosted receiver assigns a host and the machine picks a random path. |
+| `SNARE_CALLBACK_BASE` | Callback base written into canaries: `http(s)://host[:port][/path]`, with no user, query or fragment. Without a path, each machine gets its own random one, or `/c` with a warning if the receiver does not answer it; with a path, that exact base is used, and its last segment must be letters and digits other than `api`. Unset, the hosted receiver assigns a host and the machine picks a random path. |
 | `SNARE_API_BASE` | API base. If unset with a custom callback base, the callback base without its last path segment is used. Setting it without `SNARE_CALLBACK_BASE`, or pairing `https://snare.sh` with a custom callback base, is refused. |
 | `SNARE_ENROLLMENT_TOKEN` | Sent as a bearer token on `POST /api/devices` whenever it is set, at enrollment and re-enrollment. Required by receivers in invite mode, which includes every `snare serve`. Never saved. |
 

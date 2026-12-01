@@ -139,10 +139,6 @@ purgeDir:
 // cmdRotate generates a new device secret and re-registers all active tokens.
 // Use this if your device secret was leaked (e.g., config.json exposed).
 func cmdRotate(args []string) {
-	if hasFlag(args, "--path") {
-		cmdRotatePath(args)
-		return
-	}
 	cfg, err := config.Load()
 	if err != nil || cfg == nil {
 		fatal(fmt.Errorf("snare not initialized — run `snare arm` first"))

@@ -105,7 +105,7 @@ SNARE_ENROLLMENT_TOKEN="$SNARE_ENROLLMENT_TOKEN" \
 snare doctor --test
 ```
 
-Existing enrolled clients do not need the enrollment token for ordinary registration, event retrieval, rotation, or callback traffic. To give a client a new random path on the same receiver, run `snare rotate --path`; it keeps tokens and rewrites the planted URLs in place. If you already planted canaries against another receiver, move them during a maintenance window. `snare disarm` keeps the old config, so `init --force` is needed for the new receiver to take effect:
+Existing enrolled clients do not need the enrollment token for ordinary registration, event retrieval, rotation, or callback traffic. If you already planted canaries against another receiver, move them during a maintenance window. `snare disarm` keeps the old config, so `init --force` is needed for the new receiver to take effect:
 
 ```sh
 snare disarm

@@ -50,7 +50,7 @@ Cloud infrastructure   Request originated from Amazon Technologies Inc
 
 The user agent is the callback helper's (here, curl), not the SDK or the agent behind it. **The planted hook is the sensor.** Snare reports that the bait was used, and from where; it does not claim who or what used it.
 
-Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`, under a random path chosen per install, so canaries share no fixed URL. Older canaries keep their `/c/` URLs and still alert; `snare rotate --path` moves them. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
+Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`, under a random path chosen per install, so canaries share no fixed URL. Older canaries keep their `/c/` URLs and still alert. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
 
 ---
 
@@ -220,7 +220,6 @@ snare events --summary       # ASN and user-agent breakdown
 snare config                 # show config, including the callback base
 snare config set webhook <url>  # change where alerts go
 snare rotate                 # rotate the device secret if config.json leaked
-snare rotate --path          # move canaries to a new random callback path, same tokens
 snare serve                  # run the self-hosted receiver
 snare disarm --purge         # remove canaries and the state folder
 snare uninstall              # remove everything, including the binary

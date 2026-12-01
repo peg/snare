@@ -57,10 +57,8 @@ func findCanaryURL(content string, hosts map[string]bool) string {
 func callbackHosts() map[string]bool {
 	hosts := map[string]bool{}
 	if cfg, err := config.Load(); err == nil && cfg != nil {
-		for _, b := range []string{cfg.CallbackBase, cfg.NextCallbackBase} {
-			if u, err := url.Parse(b); err == nil && u.Host != "" {
-				hosts[strings.ToLower(u.Host)] = true
-			}
+		if u, err := url.Parse(cfg.CallbackBase); err == nil && u.Host != "" {
+			hosts[strings.ToLower(u.Host)] = true
 		}
 	}
 	return hosts

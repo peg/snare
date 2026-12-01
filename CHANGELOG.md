@@ -9,9 +9,6 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
-### Added
-- `snare rotate --path` moves canaries to a new random callback path in place, keeping their tokens.
-
 ### Changed
 - New installs plant callback URLs under a random path instead of `/c/`, so canaries from different installs share no fixed URL. Receivers answer any such path, including `/c/`, so existing canaries keep alerting. A `SNARE_CALLBACK_BASE` with a path is still used as is; one without a path now gets a random path per machine, which needs an updated receiver and a proxy that forwards it (see [Callback domains](docs/custom-domain.md)).
 - Receivers answer AWS CLI and SDK requests with the error AWS returns for an unknown key instead of an image.

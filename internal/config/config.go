@@ -36,9 +36,7 @@ type Config struct {
 	CallbackBase string `json:"callback_base"`           // base of planted callback URLs
 	APIBaseURL   string `json:"api_base,omitempty"`      // receiver API; derived from CallbackBase when empty
 	WebhookURL   string `json:"webhook_url,omitempty"`   // optional local override
-	// NextCallbackBase is the target of an unfinished `snare rotate --path`.
-	NextCallbackBase string `json:"next_callback_base,omitempty"`
-	TestPending      bool   `json:"test_pending,omitempty"` // last arm test alert failed; retry on next arm
+	TestPending  bool   `json:"test_pending,omitempty"`  // last arm test alert failed; retry on next arm
 }
 
 // Load reads config.json. Returns (nil, nil) if not initialized.
@@ -137,9 +135,11 @@ func Init(callbackBase, webhookURL string, force bool) (*Config, error) {
 		return nil, err
 	} else if withPath != callbackBase {
 		if err := ProbeCallbackBase(withPath); err != nil {
-			return nil, fmt.Errorf("the receiver does not answer on a per-install path (%w); update it, or set SNARE_CALLBACK_BASE with a path it serves — nothing was written", err)
+			fmt.Fprintf(os.Stderr, "warning: the receiver does not answer on a per-install path (%v); using %s/c. Update the receiver for per-install paths.\n", err, callbackBase)
+			callbackBase += "/c"
+		} else {
+			callbackBase = withPath
 		}
-		callbackBase = withPath
 	}
 
 	c := &Config{
