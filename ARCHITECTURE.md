@@ -115,9 +115,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 
 **High reliability** = callback URL is on a credential-use path, but the agent must find and use the planted credential.
 
-**Medium reliability** = callback URL is less standardized or requires specific agent behavior to trigger.
-
-**Low reliability** = inert backup file that fires only if an agent loads it explicitly.
+Retired types still planted by an earlier release show as medium reliability.
 
 The `awsproc` canary uses a **two-profile pattern** for maximum realism:
 

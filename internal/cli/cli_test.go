@@ -612,8 +612,7 @@ func TestDefaultPrecisionMode(t *testing.T) {
 	// Types present in --all but not in default
 	allTypes := []bait.Type{
 		bait.TypeAWS, bait.TypeAWSProc, bait.TypeGCP,
-		bait.TypeSSH, bait.TypeK8s, bait.TypePyPI,
-		bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeNPM, bait.TypeMCP,
+		bait.TypeSSH, bait.TypeK8s, bait.TypePyPIUpload, bait.TypeNPM,
 	}
 
 	// Default (precision) set excludes non-high-signal types
@@ -640,7 +639,7 @@ func TestDefaultPrecisionMode(t *testing.T) {
 	}
 
 	// Verify lower-signal types are excluded by default
-	for _, bt := range []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeOpenAI, bait.TypeMCP} {
+	for _, bt := range []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypePyPIUpload} {
 		if wantTypes[bt] {
 			t.Errorf("default precision mode: expected %s to be excluded", bt)
 		}
@@ -768,7 +767,8 @@ func TestRetiredCanaryCannotBePlanted(t *testing.T) {
 		t.Fatalf("WriteFile manifest: %v", err)
 	}
 
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
+	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric,
+		bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform, bait.TypeMCP} {
 		_, stderr, exitCode := runSnare(t, home, "plant", "--type", string(bt), "--dry-run")
 		if exitCode == 0 {
 			t.Errorf("plant --type %s unexpectedly succeeded", bt)

@@ -204,7 +204,7 @@ Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
                      also: SNARE_WEBHOOK env var, which keeps it out of process lists
   --label <name>     name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --all              plant all canary types except deprecated ones
+  --all              plant all canary types
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
   --state-dir <path> folder for local state on first arm (default: ask, or a random bland name)

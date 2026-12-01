@@ -497,7 +497,7 @@ With --redact:
 		reportRequested = true
 	}
 
-	if typeFilter != "" && !isProofCanaryType(typeFilter) {
+	if typeFilter != "" && !isPrecisionCanaryType(typeFilter) {
 		fatal(fmt.Errorf("unsupported --type %q (expected awsproc, ssh, k8s, git, or npm)", typeFilter))
 	}
 
@@ -507,9 +507,6 @@ With --redact:
 	}
 	if !isProofPack(packFilter) {
 		fatal(fmt.Errorf("unsupported --pack %q (expected precision or all)", packFilter))
-	}
-	if typeFilter != "" && !proofTypeInPack(typeFilter, packFilter) {
-		fatal(fmt.Errorf("--type %s is not part of --pack %s", typeFilter, packFilter))
 	}
 
 	cfg, err := requireConfig()
@@ -1186,10 +1183,6 @@ func isPrecisionCanaryType(t string) bool {
 	}
 }
 
-func isProofCanaryType(t string) bool {
-	return isPrecisionCanaryType(t)
-}
-
 func isProofPack(pack string) bool {
 	switch pack {
 	case "precision", "all":
@@ -1199,42 +1192,25 @@ func isProofPack(pack string) bool {
 	}
 }
 
-func proofTypeInPack(t, pack string) bool {
-	return isPrecisionCanaryType(t)
+var proofTypeOrder = []string{"awsproc", "ssh", "k8s", "git", "npm"}
+
+// proofModeLabel keeps "all" as an alias now that every proof type is a
+// precision type.
+func proofModeLabel(string) string {
+	return "precision"
 }
 
-func proofTypeOrder(pack string) []string {
-	return []string{"awsproc", "ssh", "k8s", "git", "npm"}
-}
-
-func proofModeLabel(mode string) string {
-	switch mode {
-	case "all":
-		return "combined"
-	default:
-		return "precision"
-	}
-}
-
-func proofCompletionLabel(mode string) string {
-	switch mode {
-	case "all":
-		return "Proof complete"
-	default:
-		return "Precision proof complete"
-	}
+func proofCompletionLabel(string) string {
+	return "Precision proof complete"
 }
 
 func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string) []manifest.Canary {
 	latestByType := map[string]manifest.Canary{}
 	for _, c := range active {
-		if !isProofCanaryType(c.Type) {
+		if !isPrecisionCanaryType(c.Type) {
 			continue
 		}
 		if typeFilter != "" && c.Type != typeFilter {
-			continue
-		}
-		if typeFilter == "" && !proofTypeInPack(c.Type, packFilter) {
 			continue
 		}
 		prev, ok := latestByType[c.Type]
@@ -1243,7 +1219,7 @@ func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string
 		}
 	}
 
-	order := proofTypeOrder(packFilter)
+	order := proofTypeOrder
 	out := make([]manifest.Canary, 0, len(order))
 	if typeFilter != "" {
 		order = []string{typeFilter}
