@@ -1031,5 +1031,4 @@ export {
   resolveWebhooks,
   shouldFilter,
   validateAuth,
-  keycloakJWK,
 };

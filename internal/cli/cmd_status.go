@@ -423,7 +423,7 @@ func cmdStatus(args []string) {
 		printStateDir()
 		return
 	}
-	for _, w := range legacyDotenvWarnings(active) {
+	for _, w := range canaryWarnings(active) {
 		fmt.Println("⚠ " + w)
 	}
 

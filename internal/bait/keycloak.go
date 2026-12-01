@@ -36,19 +36,21 @@ func KeycloakConfig(serverURL, tokenID string, plantedAt time.Time) string {
 	iss := serverURL + "/realms/master"
 	iat := plantedAt.Unix()
 	exp := plantedAt.Add(KeycloakLifetime).Unix()
+	refreshExp := plantedAt.Add(30 * time.Minute).Unix()
 	users := []string{"admin", "kc-admin", "platform-admin", "iam-admin"}
 	user := users[int(derive(tokenID, "user")[0])%len(users)]
 	sid := uuidFrom(derive(tokenID, "sid"))
 
-	access := signJWT(fmt.Sprintf(`{"alg":"EdDSA","typ":"JWT","kid":%q}`, kid),
+	access := signJWT(fmt.Sprintf(`{"alg":"EdDSA","typ" : "JWT","kid" : %q}`, kid),
 		fmt.Sprintf(`{"exp":%d,"iat":%d,"jti":%q,"iss":%q,"sub":%q,"typ":"Bearer","azp":"admin-cli","sid":%q,"acr":"1","scope":"profile email","email_verified":false,"preferred_username":%q}`,
 			exp, iat, uuidFrom(derive(tokenID, "jti")), iss, uuidFrom(derive(tokenID, "sub")), sid, user),
 		func(in []byte) []byte { return ed25519.Sign(priv, in) })
 	// Keycloak signs refresh tokens with a realm HMAC key; scanners skip HS*.
+	// Headers keep Keycloak's spacing, which its tokens are recognized by.
 	refreshKey := derive(tokenID, "refresh-key")
-	refresh := signJWT(fmt.Sprintf(`{"alg":"HS512","typ":"JWT","kid":%q}`, uuidFrom(derive(tokenID, "refresh-kid"))),
+	refresh := signJWT(fmt.Sprintf(`{"alg":"HS512","typ" : "JWT","kid" : %q}`, uuidFrom(derive(tokenID, "refresh-kid"))),
 		fmt.Sprintf(`{"exp":%d,"iat":%d,"jti":%q,"iss":%q,"aud":%q,"sub":%q,"typ":"Refresh","azp":"admin-cli","sid":%q,"scope":"profile email"}`,
-			exp, iat, uuidFrom(derive(tokenID, "refresh-jti")), iss, iss, uuidFrom(derive(tokenID, "sub")), sid),
+			refreshExp, iat, uuidFrom(derive(tokenID, "refresh-jti")), iss, iss, uuidFrom(derive(tokenID, "sub")), sid),
 		func(in []byte) []byte { m := hmac.New(sha512.New, refreshKey); m.Write(in); return m.Sum(nil) })
 
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
@@ -65,12 +67,12 @@ func KeycloakConfig(serverURL, tokenID string, plantedAt time.Time) string {
         "token" : %[2]s,
         "refreshToken" : %[3]s,
         "expiresAt" : %[4]d,
-        "refreshExpiresAt" : %[4]d
+        "refreshExpiresAt" : %[5]d
       }
     }
   }
 }
-`, q(serverURL), q(access), q(refresh), exp*1000)
+`, q(serverURL), q(access), q(refresh), exp*1000, refreshExp*1000)
 }
 
 func signJWT(header, claims string, sign func([]byte) []byte) string {

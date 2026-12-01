@@ -219,7 +219,7 @@ Flags:
 			check("Local canary files", "ok", "all present and unmodified")
 		}
 
-		for _, w := range legacyDotenvWarnings(active) {
+		for _, w := range canaryWarnings(active) {
 			check("Dotenv canary path", "warn", w)
 		}
 

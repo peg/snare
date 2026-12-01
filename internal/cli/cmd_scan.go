@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/config"
@@ -377,13 +378,18 @@ func cmdScan(args []string) {
 
 var legacyDotenvNames = map[string]bool{".env": true, ".env.local": true, ".env.production": true, ".env.hf": true}
 
-// legacyDotenvWarnings flags dotenv canaries planted by earlier releases at
+// canaryWarnings flags dotenv canaries planted by earlier releases at
 // names that dotenv loaders discover, where a project's real key could be sent
-// to the canary base URL.
-func legacyDotenvWarnings(active []manifest.Canary) []string {
+// to the canary base URL, and keycloak tokens near expiry, which JWT scanners
+// no longer verify.
+func canaryWarnings(active []manifest.Canary) []string {
 	var out []string
 	for _, c := range active {
 		switch c.Type {
+		case string(bait.TypeKeycloak):
+			if exp := c.PlantedAt.Add(bait.KeycloakLifetime); time.Until(exp) < 30*24*time.Hour {
+				out = append(out, fmt.Sprintf("keycloak token at %s expires %s; re-plant it: snare teardown --token %s && snare plant --type keycloak", c.Path, exp.Format("2006-01-02"), c.ID))
+			}
 		case "openai", "anthropic", "generic", "huggingface":
 			if legacyDotenvNames[filepath.Base(c.Path)] {
 				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; remove it: snare disarm --type %s", c.Type, c.Path, c.Type))

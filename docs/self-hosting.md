@@ -71,6 +71,8 @@ Do not trust broad proxy CIDRs unless every host in that range is allowed to set
 
 ## Reverse proxy notes
 
+Keep the original `Host` header when proxying callbacks (Caddy does by default; with nginx set `proxy_set_header Host $host;`). Serve builds the `keycloak` canary's OIDC issuer from it, so a rewritten Host would reveal the backend name and stop scanners from verifying the token.
+
 Serve answers the dashboard, `/health` and the API on the same port as callbacks, and its login page names Snare. Give planted files a host that forwards only callback paths (`/<path>/<token>[/...]`, any `<path>` of letters and digits except `api`), and use a second host for the API and dashboard. A minimal Caddy shape is:
 
 ```caddyfile

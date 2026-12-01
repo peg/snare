@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/manifest"
@@ -107,9 +108,18 @@ func TestLegacyDotenvWarnings(t *testing.T) {
 		{Type: "aws", Path: filepath.Join(home, ".env")},
 		{Type: "generic", Path: filepath.Join(home, ".env.production")},
 	}
-	got := legacyDotenvWarnings(active)
+	got := canaryWarnings(active)
 	if len(got) != 3 || !strings.HasSuffix(got[0], "remove it: snare disarm --type openai") ||
 		!strings.Contains(got[1], "huggingface") || !strings.HasSuffix(got[2], "remove it: snare disarm --type generic") {
-		t.Fatalf("legacyDotenvWarnings = %v", got)
+		t.Fatalf("canaryWarnings = %v", got)
+	}
+}
+
+func TestKeycloakExpiryWarning(t *testing.T) {
+	fresh := manifest.Canary{ID: "a", Type: "keycloak", Path: "/k", PlantedAt: time.Now()}
+	old := fresh
+	old.PlantedAt = time.Now().Add(-bait.KeycloakLifetime + 7*24*time.Hour)
+	if len(canaryWarnings([]manifest.Canary{fresh})) != 0 || len(canaryWarnings([]manifest.Canary{old})) != 1 {
+		t.Fatal("keycloak expiry warning wrong")
 	}
 }
