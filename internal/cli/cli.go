@@ -244,13 +244,9 @@ func Run(args []string, version string) {
 
 // buildParams generates all template parameters for a canary.
 func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, error) {
-	// Scanner-trap URLs carry no label: URL scanners cut a path at the first
-	// character outside [\w/], such as the hyphen in a label.
-	idLabel := label
-	if bt == bait.TypeGitCreds {
-		idLabel = ""
-	}
-	tokenID, err := token.NewID(idLabel)
+	// Token IDs are bare random hex: a label in the callback URL would tie
+	// every canary on a machine to one greppable pattern.
+	tokenID, err := token.NewID("")
 	if err != nil {
 		return bait.Params{}, err
 	}
