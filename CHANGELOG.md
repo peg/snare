@@ -25,6 +25,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - The `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` canaries can no longer be planted, and `snare prove --pack mcp` is gone. Existing ones keep alerting until removed with `snare disarm --type <type>`.
 
 ### Security
+- Snare refuses to plant or restore a canary through a symlink below the home directory, inside a git work tree, or in a home managed by yadm or vcsh, so a canary can't be committed to a dotfiles repo and leak its URL.
+- Canaries no longer carry the hostname as their default label, and token IDs no longer carry any label.
 - The local manifest is encrypted, so the state folder no longer holds a readable list of canaries or copies of their fake keys. Existing manifests convert on the next run, after which older releases refuse to arm or disarm. Filesystem snapshots may still hold the old plaintext.
 - `snare scan` checks every planting spot and still lists canaries when the manifest cannot be read. `disarm --purge` and `uninstall` refuse to delete an unreadable manifest without `--force`.
 - The state folder no longer keeps a plaintext copy of each file a canary was appended to; older copies go at the next plant or teardown of that file.

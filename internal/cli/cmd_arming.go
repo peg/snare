@@ -535,6 +535,9 @@ Naming tip:
 }
 
 func restoreCanary(c manifest.Canary) error {
+	if err := bait.CheckPlantTarget(c.Path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o700); err != nil {
 		return err
 	}

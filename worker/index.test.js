@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import worker, {
   CANARY_TYPES,
   SCANNER_ORGS,
+  buildDiscordPayload,
+  buildSlackPayload,
   forwardAlert,
   isAllowedWebhookURL,
   resolveWebhooks,
@@ -49,14 +51,15 @@ describe("log hygiene", () => {
 });
 
 describe("maintenance", () => {
-  it("refuses API and callback writes but keeps health up", async () => {
+  it("refuses API writes, answers callbacks as a decoy, and keeps health up", async () => {
     const env = d1Env({ MAINTENANCE: "1" });
-    for (const path of ["/api/devices", "/c/tok_maintenance01"]) {
-      const response = await worker.fetch(new Request(`https://snare.sh${path}`, { method: "POST" }), env, { waitUntil() {} });
-      expect(response.status).toBe(503);
-      expect(response.headers.get("retry-after")).toBe("300");
-      expect(await response.json()).toMatchObject({ code: "maintenance" });
-    }
+    const response = await worker.fetch(new Request("https://snare.sh/api/devices", { method: "POST" }), env, { waitUntil() {} });
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("300");
+    expect(await response.json()).toMatchObject({ code: "maintenance" });
+    const callback = await worker.fetch(new Request("https://snare.sh/c/tok_maintenance01", { method: "POST" }), env, { waitUntil() {} });
+    expect(callback.status).toBe(200);
+    expect(callback.headers.get("content-type")).toBe("image/gif");
     const health = await worker.fetch(new Request("https://snare.sh/health"), env, { waitUntil() {} });
     expect(await health.json()).toMatchObject({ status: "ok", maintenance: true });
     const other = await worker.fetch(new Request("https://snare.sh/api/events/tok_maintenance01"), d1Env({ MAINTENANCE: "true" }), { waitUntil() {} });
@@ -65,13 +68,16 @@ describe("maintenance", () => {
 });
 
 describe("storage binding", () => {
-  it("fails closed without D1 and keeps unknown paths a plain 404", async () => {
-    const env = { STORAGE_BACKEND: "d1" };
-    for (const path of ["/health", "/api/devices", "/api/unknown", "/c/tok_storage0001"]) {
+  it("fails closed without D1, keeps unknown paths a plain 404 and callbacks a decoy", async () => {
+    const env = {};
+    for (const path of ["/health", "/api/devices", "/api/unknown"]) {
       const response = await worker.fetch(new Request(`https://snare.sh${path}`, { method: "POST" }), env, { waitUntil() {} });
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ code: "storage_unavailable" });
     }
+    const callback = await worker.fetch(new Request("https://snare.sh/c/tok_storage0001"), env, { waitUntil() {} });
+    expect(callback.status).toBe(200);
+    expect(callback.headers.get("content-type")).toBe("image/gif");
     const other = await worker.fetch(new Request("https://snare.sh/robots.txt"), {}, { waitUntil() {} });
     expect(other.status).toBe(404);
     expect(await other.text()).toBe("not found");
@@ -549,5 +555,36 @@ describe("callback registration boundary", () => {
     const events = await storeOf(env).getEvents(token);
     expect(events).toHaveLength(1);
     expect(events[0].is_test).toBe(true);
+  });
+});
+
+describe("alert formatting", () => {
+  it("keeps a hostile user agent inert in Discord and Slack alerts", () => {
+    const ua = "x` [click](https://evil.example) @everyone <https://evil.example|ok> &";
+    const event = { token: "tok_fmt00001", timestamp: "2026-12-01T00:00:00Z", method: "GET", userAgent: ua, botScore: null };
+    const type = CANARY_TYPES.aws;
+    const discord = buildDiscordPayload(event, {}, type, false);
+    const field = discord.embeds[0].fields.find(f => f.name === "UA").value;
+    expect(field.match(/`/g)).toHaveLength(2);
+    expect(discord.allowed_mentions).toEqual({ parse: [] });
+    const slack = buildSlackPayload(event, {}, type, false).attachments[0].fields.find(f => f.title === "UA").value;
+    expect(slack).not.toMatch(/[<>]/);
+    expect(slack).toContain("&lt;https://evil.example|ok&gt; &amp;");
+  });
+
+  it("escapes AS names, which whoever registers the AS chooses", () => {
+    const event = { token: "tok_fmt00003", timestamp: "2026-12-01T00:00:00Z", method: "GET", userAgent: "curl",
+      asnOrg: "Evil [x](https://evil.example) <b>", asn: 64512, botScore: null };
+    const discord = buildDiscordPayload(event, {}, CANARY_TYPES.aws, true).embeds[0].fields;
+    for (const f of discord.filter(f => f.value.includes("Evil"))) expect(f.value).toContain("\\[x\\]\\(https\\://evil.example\\)");
+    const slack = buildSlackPayload(event, {}, CANARY_TYPES.aws, true).attachments[0].fields;
+    expect(slack.find(f => f.value.includes("Evil")).value).toContain("&lt;b&gt;");
+  });
+
+  it("tells the owner a git-credentials hit may be their own secret scanner", () => {
+    const event = { token: "tok_fmt00002", timestamp: "2026-12-01T00:00:00Z", method: "GET", userAgent: "TruffleHog", botScore: null };
+    const discord = buildDiscordPayload(event, {}, CANARY_TYPES["git-credentials"], false);
+    expect(discord.embeds[0].fields.find(f => f.name === "Likely cause").value).toMatch(/secret scanners/i);
+    expect(buildDiscordPayload(event, {}, CANARY_TYPES.ssh, false).embeds[0].fields.some(f => f.name === "Likely cause")).toBe(false);
   });
 });

@@ -19,7 +19,10 @@ import (
 type canaryTypeMeta struct {
 	Emoji string
 	Name  string
+	Hint  string
 }
+
+const scannerHint = "Secret scanners test this URL when they find it. If you or your security tools just scanned this machine, that is the likely cause; if not, something is collecting credentials here."
 
 var canaryTypes = map[string]canaryTypeMeta{
 	"aws":             {Emoji: "🔑", Name: "AWS"},
@@ -39,7 +42,7 @@ var canaryTypes = map[string]canaryTypeMeta{
 	"docker":          {Emoji: "🐳", Name: "Docker"},
 	"azure":           {Emoji: "🔷", Name: "Azure"},
 	"git":             {Emoji: "🌿", Name: "Git"},
-	"git-credentials": {Emoji: "🌿", Name: "Git credentials"},
+	"git-credentials": {Emoji: "🌿", Name: "Git credentials", Hint: scannerHint},
 	"terraform":       {Emoji: "🧱", Name: "Terraform"},
 	"generic":         {Emoji: "🗝️", Name: "Generic"},
 }
@@ -247,7 +250,7 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	if loc == "" {
 		loc = "unknown"
 	}
-	network := e.ASNOrg
+	network := discordEscaper.Replace(e.ASNOrg)
 	if network == "" {
 		network = e.IP
 	}
@@ -271,18 +274,20 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 		{"name": "IP", "value": e.IP, "inline": true},
 		{"name": "Location", "value": loc, "inline": true},
 		{"name": "Network", "value": network, "inline": true},
-		{"name": "UA", "value": "`" + truncate(e.UserAgent, 120) + "`", "inline": false},
+		{"name": "UA", "value": "`" + strings.ReplaceAll(truncate(e.UserAgent, 120), "`", "'") + "`", "inline": false},
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]interface{}{"name": "New destination", "value": e.NewDestinationHost, "inline": false})
 	}
 	if e.Notice != "" {
 		fields = append(fields, map[string]interface{}{"name": "Note", "value": coalescedNote, "inline": false})
+	} else if ct.Hint != "" && !e.IsTest {
+		fields = append(fields, map[string]interface{}{"name": "Likely cause", "value": ct.Hint, "inline": false})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]interface{}{
-			"name":   "⚠️ Likely AI agent",
-			"value":  fmt.Sprintf("Request from **%s** — cloud infrastructure", e.ASNOrg),
+			"name":   "Cloud infrastructure",
+			"value":  fmt.Sprintf("Request from **%s** — cloud infrastructure", discordEscaper.Replace(e.ASNOrg)),
 			"inline": false,
 		})
 	}
@@ -293,6 +298,7 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	}
 
 	return map[string]interface{}{
+		"allowed_mentions": map[string]interface{}{"parse": []string{}},
 		"embeds": []map[string]interface{}{
 			{
 				"title":     title,
@@ -324,18 +330,20 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 		{"title": "Token", "value": "`" + e.TokenID + "`", "short": "false"},
 		{"title": "IP", "value": e.IP, "short": "true"},
 		{"title": "Location", "value": loc, "short": "true"},
-		{"title": "UA", "value": truncate(e.UserAgent, 100), "short": "false"},
+		{"title": "UA", "value": slackEscaper.Replace(truncate(e.UserAgent, 100)), "short": "false"},
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]string{"title": "New destination", "value": e.NewDestinationHost, "short": "false"})
 	}
 	if e.Notice != "" {
 		fields = append(fields, map[string]string{"title": "Note", "value": coalescedNote, "short": "false"})
+	} else if ct.Hint != "" && !e.IsTest {
+		fields = append(fields, map[string]string{"title": "Likely cause", "value": ct.Hint, "short": "false"})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]string{
 			"title": "⚠️ Source",
-			"value": "Cloud infrastructure: " + e.ASNOrg,
+			"value": "Cloud infrastructure: " + slackEscaper.Replace(e.ASNOrg),
 			"short": "false",
 		})
 	}
@@ -434,3 +442,11 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// Request headers are attacker-controlled; keep them out of Slack's
+// <link|text> syntax.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// AS names are chosen by whoever registers the AS.
+var discordEscaper = strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "~", "\\~", "`", "\\`", "|", "\\|",
+	">", "\\>", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "<", "\\<", "@", "\\@", "#", "\\#", ":", "\\:")

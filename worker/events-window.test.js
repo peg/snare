@@ -159,12 +159,13 @@ describe("proof correlation", () => {
     expect(stored.sort()).toEqual(["coalesced", null].sort());
   });
 
-  it("fails closed without a notification limiter when limits are required", async () => {
+  it("stores nothing without a notification limiter when limits are required, but still answers as a decoy", async () => {
     const env = await ownerEnv();
     env.RATE_LIMITS_REQUIRED = "true";
     env.CALLBACK_SOURCE_RATE_LIMITER = { limit: async () => ({ success: true }) };
     const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers: { "cf-connecting-ip": "198.51.100.9" } }), env, { waitUntil() {} });
-    expect(resp.status).toBe(503);
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("content-type")).toBe("image/gif");
     expect(env.SNARE_DB.count("events")).toBe(0);
   });
 

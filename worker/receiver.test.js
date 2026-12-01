@@ -374,7 +374,7 @@ describe("integrated receiver admission and evidence", () => {
     }
     const changes = db.changes();
     for (let i = 0; i < 10; i++) {
-      expect((await invoke(env, callback(`/preview/rejected/${i}`, { "user-agent": "Slackbot" }))).status).toBe(429);
+      expect((await invoke(env, callback(`/preview/rejected/${i}`, { "user-agent": "Slackbot" }))).status).toBe(200);
     }
     expect(db.changes()).toBe(changes);
     expect(db.count("events")).toBe(10);
@@ -392,13 +392,13 @@ describe("integrated receiver admission and evidence", () => {
     expect(JSON.stringify(queued)).not.toContain("synthetic-credentials-not-retained");
   });
 
-  it("returns a service error instead of acknowledging unpersisted callback evidence", async () => {
+  it("answers as a decoy without retaining or notifying when callback storage fails", async () => {
     const { env, db } = fixture();
     const owner = await enroll(env);
     await register(env, owner);
     db.sqlite.exec("CREATE TRIGGER fail_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END;");
     const response = await invoke(env, callback());
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(200);
     expect(db.count("events")).toBe(0);
     expect(db.count("deliveries")).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
@@ -412,8 +412,8 @@ describe("integrated receiver admission and evidence", () => {
     const before = db.changes();
     for (let i = 0; i < 20; i++) {
       const response = await invoke(env, callback(`/over-limit/${i}`));
-      expect(response.status).toBe(429);
-      expect((await response.json()).code).toBe("event_admission_limited");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/gif");
     }
     expect(db.count("events")).toBe(50);
     expect(db.count("deliveries")).toBe(50);
