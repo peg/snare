@@ -17,7 +17,6 @@ import (
 
 func TestBackupRestoreRoundTrip(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 	t.Setenv("SNARE_HOME", filepath.Join(home, "state"))
 	cfg := &config.Config{DeviceID: "dev-1", DeviceSecret: strings.Repeat("s", 64), CallbackBase: "https://cb.example.com/q7x2m4kd"}
 	if err := cfg.Save(); err != nil {
