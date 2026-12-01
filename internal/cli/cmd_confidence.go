@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,8 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -61,44 +58,6 @@ type proofRecipe struct {
 	Command  string
 	Expected string
 	Binary   string
-}
-
-type proofReport struct {
-	Version              int                `json:"version"`
-	GeneratedAt          string             `json:"generated_at"`
-	DeviceID             string             `json:"device_id"`
-	Mode                 string             `json:"mode"`
-	RanProofs            bool               `json:"ran_proofs"`
-	Redacted             bool               `json:"redacted"`
-	Summary              proofReportSummary `json:"summary"`
-	Proofs               []proofReportEntry `json:"proofs"`
-	WhatThisProves       []string           `json:"what_this_proves"`
-	WhatThisDoesNotProve []string           `json:"what_this_does_not_prove"`
-	NextSteps            []string           `json:"next_steps"`
-}
-
-type proofReportSummary struct {
-	Total  int `json:"total"`
-	Passed int `json:"passed"`
-	Failed int `json:"failed"`
-	NotRun int `json:"not_run"`
-}
-
-type proofReportEntry struct {
-	Type            string `json:"type"`
-	Tier            string `json:"tier"`
-	TokenID         string `json:"token_id"`
-	Label           string `json:"label,omitempty"`
-	Path            string `json:"path"`
-	Command         string `json:"command"`
-	Expected        string `json:"expected"`
-	Trigger         string `json:"trigger"`
-	Status          string `json:"status"`
-	EventVisibility string `json:"event_visibility"`
-	ObservedAt      string `json:"observed_at,omitempty"`
-	ObservedAfterMS int64  `json:"observed_after_ms,omitempty"`
-	Error           string `json:"error,omitempty"`
-	NextCommand     string `json:"next_command"`
 }
 
 func cmdDoctor(args []string) {
@@ -446,94 +405,46 @@ Safety:
 
 func cmdProve(args []string) {
 	if hasFlag(args, "--help") || hasFlag(args, "-h") {
-		fmt.Print(`snare prove — guided canary proof commands
+		fmt.Print(`snare prove — trigger canaries on purpose
 
 Usage:
-  snare prove [--type awsproc|ssh|k8s|git|npm] [--run] [--report] [--format text|json] [--output <path>] [--redact]
+  snare prove [--type awsproc|ssh|k8s|git|npm] [--run]
 
-Default behavior:
-  Prints exact safe trigger commands for active precision canaries.
-
-With --run:
-  Executes the trigger command and confirms a new real callback is readable.
-
-With --report:
-  Prints a first-success proof report with commands, observed callbacks, and next steps.
-
-With --format json:
-  Emits only the proof report as JSON. Implies --report.
-
-With --output:
-  Writes the same proof report artifact to a file.
-
-With --redact:
-  Redacts device IDs, token IDs, labels, cleanup tokens, and local absolute paths.
+Prints the command that fires each active canary. With --run, runs them
+and confirms each callback reached the receiver.
 `)
 		return
 	}
 
+	rejectRemovedFlags(args, "--report", "--format", "--output", "--redact", "--pack")
 	typeFilter := strings.ToLower(flagValue(args, "--type"))
-	packFilterRaw := strings.ToLower(flagValue(args, "--pack"))
 	run := hasFlag(args, "--run")
-	reportRequested := hasFlag(args, "--report")
-	redactReport := hasFlag(args, "--redact")
-	outputPath := flagValue(args, "--output")
-	if hasFlag(args, "--output") && (outputPath == "" || strings.HasPrefix(outputPath, "--")) {
-		fatal(fmt.Errorf("--output requires a path"))
-	}
-	if outputPath != "" {
-		reportRequested = true
-	}
-	format := flagValue(args, "--format")
-	if format == "" {
-		format = "text"
-	}
-	format = strings.ToLower(format)
-	if format != "text" && format != "json" {
-		fatal(fmt.Errorf("unsupported --format %q (expected text or json)", format))
-	}
-	jsonOutput := format == "json"
-	if jsonOutput {
-		reportRequested = true
-	}
-
 	if typeFilter != "" && !isPrecisionCanaryType(typeFilter) {
 		fatal(fmt.Errorf("unsupported --type %q (expected awsproc, ssh, k8s, git, or npm)", typeFilter))
-	}
-
-	packFilter := packFilterRaw
-	if packFilter == "" {
-		packFilter = "precision"
-	}
-	if !isProofPack(packFilter) {
-		fatal(fmt.Errorf("unsupported --pack %q (expected precision or all)", packFilter))
 	}
 
 	cfg, err := requireConfig()
 	if err != nil {
 		fatal(err)
 	}
-
 	m, err := manifest.Load()
 	if err != nil {
 		fatal(err)
 	}
 
-	targets := selectProofCanaries(m.Active(), typeFilter, packFilter)
+	targets := selectProofCanaries(m.Active(), typeFilter)
 	if len(targets) == 0 {
 		if typeFilter != "" {
 			fmt.Printf("No active %s canary found. Run `snare arm --all` or `snare plant --type %s`.\n", typeFilter, typeFilter)
-		} else if packFilter == "precision" {
-			fmt.Println("No active precision canaries found. Run `snare arm` first.")
-		} else if packFilter == "all" {
-			fmt.Println("No active proof-capable canaries found. Run `snare arm` first.")
+		} else {
+			fmt.Println("No active canaries to prove. Run `snare arm` first.")
 		}
 		return
 	}
 
 	recipes := make([]proofRecipe, 0, len(targets))
 	for _, c := range targets {
-		recipe, err := buildProofRecipe(c)
+		recipe, err := buildPrecisionProofRecipe(c)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  ⚠  skipping %s (%s): %v\n", c.Type, shortTokenID(c.ID), err)
 			continue
@@ -541,445 +452,77 @@ With --redact:
 		recipes = append(recipes, recipe)
 	}
 	if len(recipes) == 0 {
-		fatal(fmt.Errorf("no runnable %s canary proofs found", packFilter))
+		fatal(fmt.Errorf("no runnable canary proofs found"))
 	}
 
-	report := buildProofReport(cfg, recipes, run, packFilter)
-
-	if !jsonOutput {
+	fmt.Println()
+	for _, recipe := range recipes {
+		fmt.Printf("  %-8s %s\n", recipe.Canary.Type, shortTokenID(recipe.Canary.ID))
+		fmt.Printf("    command: %s\n", recipe.Command)
+		fmt.Printf("    expect:  %s\n", recipe.Expected)
 		fmt.Println()
-		fmt.Printf("  snare prove — %s proof flow\n", proofModeLabel(report.Mode))
-		fmt.Println()
-		for _, recipe := range recipes {
-			fmt.Printf("  %-8s %s\n", recipe.Canary.Type, shortTokenID(recipe.Canary.ID))
-			fmt.Printf("    command: %s\n", recipe.Command)
-			fmt.Printf("    expect:  %s\n", recipe.Expected)
-			fmt.Println()
-		}
 	}
-
 	if !run {
-		if !jsonOutput {
-			fmt.Println("  These commands intentionally trigger active canaries.")
-			fmt.Println("  Add `--run` to execute them and verify callbacks end-to-end.")
-			fmt.Println()
-		}
-		if reportRequested {
-			emitProofReport(report, format, outputPath, redactReport)
-		}
+		fmt.Println("  These commands fire real alerts. Add `--run` to run them and check each callback.")
+		fmt.Println()
 		return
 	}
-
 	if _, err := exec.LookPath("sh"); err != nil {
 		fatal(fmt.Errorf("--run needs sh; on Windows run it from Git Bash"))
 	}
 
-	failures := 0
-	for i, recipe := range recipes {
+	failures, checked := 0, 0
+	fail := func(t, msg string) {
+		fmt.Fprintf(os.Stderr, "  ✗ %-8s %s\n", t, msg)
+		failures++
+	}
+	for _, recipe := range recipes {
+		t := recipe.Canary.Type
 		before := probeTokenEvents(cfg, recipe.Canary.ID)
-		if before.AuthFailed {
-			msg := "auth failed before proof — run `snare repair`"
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "events API auth failed before trigger"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "  ✗ %-8s %s\n", recipe.Canary.Type, msg)
-			failures++
+		switch {
+		case before.AuthFailed:
+			fail(t, "auth failed — run `snare repair`")
+			continue
+		case before.Unregistered:
+			fail(t, "token is unregistered — run `snare repair`")
+			continue
+		case before.Unavailable:
+			fail(t, "events API unavailable — run `snare doctor`")
 			continue
 		}
-		if before.Unregistered {
-			msg := "token is unregistered — run `snare repair`"
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "token is not registered or readable by this device"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "  ✗ %-8s %s\n", recipe.Canary.Type, msg)
-			failures++
-			continue
-		}
-		if before.Unavailable {
-			msg := "events API unavailable — run `snare doctor`"
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "events API unavailable before trigger"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "  ✗ %-8s %s\n", recipe.Canary.Type, msg)
-			failures++
-			continue
-		}
-
 		if _, err := exec.LookPath(recipe.Binary); err != nil {
-			msg := fmt.Sprintf("missing `%s` binary; run the printed command manually when installed", recipe.Binary)
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "not checked because trigger binary is missing"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "  ✗ %-8s %s\n", recipe.Canary.Type, msg)
-			failures++
+			fmt.Printf("  -  %-8s skipped: `%s` is not installed\n", t, recipe.Binary)
 			continue
 		}
-
-		report.Proofs[i].EventVisibility = "events API readable before trigger"
-		if !jsonOutput {
-			fmt.Printf("  Running %-8s proof...\n", recipe.Canary.Type)
-		}
-		startedAt := time.Now()
+		fmt.Printf("  Running %-8s proof...\n", t)
 		if err := runProofCommand(recipe.Command, 15*time.Second); err != nil {
-			msg := fmt.Sprintf("trigger command failed: %v", err)
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "events API readable before trigger; callback observation skipped because trigger command failed"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "    ✗ %s\n", msg)
-			failures++
+			fail(t, fmt.Sprintf("trigger command failed: %v", err))
 			continue
 		}
-
 		observed, err := waitForNewEvent(cfg, recipe.Canary.ID, before.Events, 8*time.Second)
 		if err != nil {
-			msg := fmt.Sprintf("callback not observed: %v", err)
-			report.Proofs[i].Status = "failed"
-			report.Proofs[i].EventVisibility = "events API readable before trigger; no new callback observed after trigger"
-			report.Proofs[i].Error = msg
-			fmt.Fprintf(os.Stderr, "    ✗ %s\n", msg)
-			failures++
+			fail(t, fmt.Sprintf("callback not observed: %v", err))
 			continue
 		}
 		ts := observed.Timestamp
 		if ts == "" {
 			ts = "just now"
 		}
-		report.Proofs[i].Status = "passed"
-		report.Proofs[i].EventVisibility = "callback observed through events API after trigger"
-		report.Proofs[i].ObservedAt = ts
-		report.Proofs[i].ObservedAfterMS = time.Since(startedAt).Milliseconds()
-		if !jsonOutput {
-			fmt.Printf("    ✓ callback observed at %s\n", ts)
-		}
+		fmt.Printf("    ✓ callback observed at %s\n", ts)
+		checked++
 	}
-	finalizeProofReport(&report)
-
-	if reportRequested {
-		emitProofReport(report, format, outputPath, redactReport)
-	}
-
-	if !jsonOutput {
-		fmt.Println()
-	}
+	fmt.Println()
 	if failures > 0 {
-		if !jsonOutput {
-			fmt.Printf("  %d proof step(s) failed. Use `snare doctor --test` and `snare repair` for diagnostics.\n\n", failures)
-		}
+		fmt.Printf("  %d proof step(s) failed. Run `snare doctor --test` for diagnostics.\n\n", failures)
 		os.Exit(1)
 	}
-	if !jsonOutput {
-		fmt.Printf("  ✓ %s. Callbacks reached the receiver; confirm the alerts arrived in your channel.\n", proofCompletionLabel(report.Mode))
+	if checked == 0 {
+		fmt.Println("  No proof ran: none of the trigger commands are installed.")
 		fmt.Println()
+		os.Exit(1)
 	}
-}
-
-func buildProofReport(cfg *config.Config, recipes []proofRecipe, run bool, mode string) proofReport {
-	status := "not-run"
-	if run {
-		status = "pending"
-	}
-
-	proofs := make([]proofReportEntry, 0, len(recipes))
-	for _, recipe := range recipes {
-		eventVisibility := "not checked yet"
-		if !run {
-			eventVisibility = "not checked; run with --run to verify callback visibility through events API"
-		}
-		proofs = append(proofs, proofReportEntry{
-			Type:            recipe.Canary.Type,
-			Tier:            recipe.Tier,
-			TokenID:         recipe.Canary.ID,
-			Label:           recipe.Canary.Label,
-			Path:            recipe.Canary.Path,
-			Command:         recipe.Command,
-			Expected:        recipe.Expected,
-			Trigger:         proofTriggerDescription(recipe.Canary.Type),
-			Status:          status,
-			EventVisibility: eventVisibility,
-			NextCommand:     "snare teardown --token " + recipe.Canary.ID,
-		})
-	}
-
-	report := proofReport{
-		Version:              1,
-		GeneratedAt:          time.Now().UTC().Format(time.RFC3339),
-		DeviceID:             cfg.DeviceID,
-		Mode:                 mode,
-		RanProofs:            run,
-		Redacted:             false,
-		Proofs:               proofs,
-		WhatThisProves:       proofReportProves(run, mode),
-		WhatThisDoesNotProve: proofReportLimitations(run, mode),
-		NextSteps: []string{
-			"snare events",
-			"snare doctor",
-			"snare disarm",
-		},
-	}
-	finalizeProofReport(&report)
-	return report
-}
-
-func finalizeProofReport(report *proofReport) {
-	report.Summary = proofReportSummary{Total: len(report.Proofs)}
-	for _, proof := range report.Proofs {
-		switch proof.Status {
-		case "passed":
-			report.Summary.Passed++
-		case "failed":
-			report.Summary.Failed++
-		case "not-run", "pending":
-			report.Summary.NotRun++
-		}
-	}
-}
-
-func emitProofReport(report proofReport, format, outputPath string, redact bool) {
-	if redact {
-		report = redactProofReport(report)
-	} else {
-		report.Redacted = false
-	}
-	finalizeProofReport(&report)
-
-	rendered, err := renderProofReport(report, format)
-	if err != nil {
-		fatal(err)
-	}
-	if outputPath != "" {
-		if err := writeProofReportFile(outputPath, rendered); err != nil {
-			fatal(err)
-		}
-	}
-	fmt.Print(rendered)
-}
-
-func renderProofReport(report proofReport, format string) (string, error) {
-	switch format {
-	case "json":
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			return "", fmt.Errorf("encoding proof report: %w", err)
-		}
-		return b.String(), nil
-	case "text":
-		return formatProofReport(report), nil
-	default:
-		return "", fmt.Errorf("unsupported proof report format %q", format)
-	}
-}
-
-func writeProofReportFile(path, rendered string) error {
-	dir := filepath.Dir(path)
-	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return fmt.Errorf("creating proof report directory: %w", err)
-		}
-	}
-	if err := os.WriteFile(path, []byte(rendered), 0600); err != nil {
-		return fmt.Errorf("writing proof report: %w", err)
-	}
-	return nil
-}
-
-func formatProofReport(report proofReport) string {
-	var b strings.Builder
-	b.WriteString("  Proof report\n")
-	fmt.Fprintf(&b, "    device:    %s\n", report.DeviceID)
-	fmt.Fprintf(&b, "    mode:      %s\n", report.Mode)
-	fmt.Fprintf(&b, "    generated: %s\n", report.GeneratedAt)
-	fmt.Fprintf(&b, "    redacted:  %t\n", report.Redacted)
-	fmt.Fprintf(&b, "    summary:   %d total, %d passed, %d failed, %d not run\n",
-		report.Summary.Total, report.Summary.Passed, report.Summary.Failed, report.Summary.NotRun)
-	b.WriteString("\n")
-
-	for _, proof := range report.Proofs {
-		fmt.Fprintf(&b, "    %-8s %-7s %s\n", proof.Type, proof.Status, shortTokenID(proof.TokenID))
-		fmt.Fprintf(&b, "      tier:       %s\n", proof.Tier)
-		fmt.Fprintf(&b, "      trigger:    %s\n", proof.Trigger)
-		fmt.Fprintf(&b, "      path:       %s\n", proof.Path)
-		fmt.Fprintf(&b, "      command:    %s\n", proof.Command)
-		fmt.Fprintf(&b, "      expect:     %s\n", proof.Expected)
-		if proof.EventVisibility != "" {
-			fmt.Fprintf(&b, "      visibility: %s\n", proof.EventVisibility)
-		}
-		if proof.ObservedAt != "" {
-			if proof.ObservedAfterMS > 0 {
-				fmt.Fprintf(&b, "      observed:   %s (%d ms after trigger)\n", proof.ObservedAt, proof.ObservedAfterMS)
-			} else {
-				fmt.Fprintf(&b, "      observed:   %s\n", proof.ObservedAt)
-			}
-		}
-		if proof.Error != "" {
-			fmt.Fprintf(&b, "      error:      %s\n", proof.Error)
-		}
-		fmt.Fprintf(&b, "      cleanup:    %s\n", proof.NextCommand)
-		b.WriteString("\n")
-	}
-
-	writeProofReportSection(&b, "what this proves", report.WhatThisProves)
-	writeProofReportSection(&b, "what this does not prove", report.WhatThisDoesNotProve)
-	writeProofReportSection(&b, "next", report.NextSteps)
-	return b.String()
-}
-
-func writeProofReportSection(b *strings.Builder, title string, lines []string) {
-	if len(lines) == 0 {
-		return
-	}
-	fmt.Fprintf(b, "    %s:\n", title)
-	for _, line := range lines {
-		fmt.Fprintf(b, "      %s\n", line)
-	}
-	b.WriteString("\n")
-}
-
-func proofReportProves(run bool, mode string) []string {
-	label := proofModeLabel(mode)
-	if run {
-		return []string{
-			fmt.Sprintf("Snare found active %s canaries and executed their safe trigger commands.", label),
-			"Passed proofs produced real non-test callbacks that were readable through Snare's events API.",
-		}
-	}
-	return []string{
-		fmt.Sprintf("Snare found active %s canaries and generated safe trigger commands for them.", label),
-		"No callbacks were fired because --run was not provided.",
-	}
-}
-
-func proofReportLimitations(run bool, mode string) []string {
-	limitations := []string{
-		fmt.Sprintf("It covers only the selected active %s canaries, not every planted token or canary type.", proofModeLabel(mode)),
-		"It does not prove downstream notification delivery unless alerts are also observed outside this report.",
-	}
-	if !run {
-		limitations = append(limitations, "It does not prove callback delivery until rerun with --run.")
-	}
-	return limitations
-}
-
-type redactionPair struct {
-	Old string
-	New string
-}
-
-func redactProofReport(report proofReport) proofReport {
-	report.Redacted = true
-	pairs := make([]redactionPair, 0, 2+len(report.Proofs)*4)
-
-	if report.DeviceID != "" {
-		pairs = append(pairs, redactionPair{Old: report.DeviceID, New: "<redacted-device>"})
-		report.DeviceID = "<redacted-device>"
-	}
-
-	tokenRedactions := map[string]string{}
-	labelRedactions := map[string]string{}
-	tokenIndex := 1
-	labelIndex := 1
-	for i := range report.Proofs {
-		proof := &report.Proofs[i]
-		if proof.TokenID != "" {
-			redacted := numberedRedaction(tokenRedactions, proof.TokenID, "token", &tokenIndex)
-			pairs = append(pairs, redactionPair{Old: proof.TokenID, New: redacted})
-			proof.TokenID = redacted
-		}
-		if proof.Label != "" {
-			redacted := numberedRedaction(labelRedactions, proof.Label, "label", &labelIndex)
-			pairs = append(pairs, redactionPair{Old: proof.Label, New: redacted})
-			proof.Label = redacted
-		}
-		if proof.Path != "" {
-			redacted := redactLocalPath(proof.Path)
-			if redacted != proof.Path {
-				pairs = append(pairs,
-					redactionPair{Old: shellQuote(proof.Path), New: shellQuote(redacted)},
-					redactionPair{Old: proof.Path, New: redacted},
-				)
-				proof.Path = redacted
-			}
-		}
-	}
-
-	sort.SliceStable(pairs, func(i, j int) bool {
-		return len(pairs[i].Old) > len(pairs[j].Old)
-	})
-
-	for i := range report.Proofs {
-		proof := &report.Proofs[i]
-		proof.Command = applyRedactions(proof.Command, pairs)
-		proof.Expected = applyRedactions(proof.Expected, pairs)
-		proof.Trigger = applyRedactions(proof.Trigger, pairs)
-		proof.EventVisibility = applyRedactions(proof.EventVisibility, pairs)
-		proof.Error = applyRedactions(proof.Error, pairs)
-		proof.NextCommand = applyRedactions(proof.NextCommand, pairs)
-	}
-	report.WhatThisProves = applyRedactionsToSlice(report.WhatThisProves, pairs)
-	report.WhatThisDoesNotProve = applyRedactionsToSlice(report.WhatThisDoesNotProve, pairs)
-	report.NextSteps = applyRedactionsToSlice(report.NextSteps, pairs)
-	return report
-}
-
-func numberedRedaction(seen map[string]string, value, kind string, next *int) string {
-	if redacted, ok := seen[value]; ok {
-		return redacted
-	}
-	redacted := fmt.Sprintf("<redacted-%s-%d>", kind, *next)
-	*next = *next + 1
-	seen[value] = redacted
-	return redacted
-}
-
-func redactLocalPath(path string) string {
-	if path == "" {
-		return path
-	}
-	if filepath.IsAbs(path) || strings.HasPrefix(path, "~/") {
-		base := filepath.Base(path)
-		if base == "." || base == string(os.PathSeparator) || base == "" {
-			return "<redacted-path>"
-		}
-		return filepath.ToSlash(filepath.Join("<redacted-path>", base))
-	}
-	return path
-}
-
-func applyRedactionsToSlice(lines []string, pairs []redactionPair) []string {
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		out[i] = applyRedactions(line, pairs)
-	}
-	return out
-}
-
-func applyRedactions(s string, pairs []redactionPair) string {
-	for _, pair := range pairs {
-		if pair.Old == "" || pair.Old == pair.New {
-			continue
-		}
-		s = strings.ReplaceAll(s, pair.Old, pair.New)
-	}
-	return s
-}
-
-func proofTriggerDescription(t string) string {
-	switch t {
-	case "awsproc":
-		return "AWS credential_process executes during SDK credential resolution before an AWS API call"
-	case "ssh":
-		return "SSH ProxyCommand executes before the fake host connection is established"
-	case "k8s":
-		return "kubeconfig API server is contacted by kubectl or a Kubernetes SDK using a static fake token"
-	case "git":
-		return "Git URL rewriting directs explicit use of the planted fake host to the callback"
-	case "npm":
-		return "npm scoped-registry resolution directs the planted fake package scope to the callback"
-	default:
-		return "active canary use"
-	}
+	fmt.Println("  ✓ Callbacks reached the receiver; confirm the alerts arrived in your channel.")
+	fmt.Println()
 }
 
 func probeTokenEvents(cfg *config.Config, tokenID string) tokenProbeResult {
@@ -1183,28 +726,9 @@ func isPrecisionCanaryType(t string) bool {
 	}
 }
 
-func isProofPack(pack string) bool {
-	switch pack {
-	case "precision", "all":
-		return true
-	default:
-		return false
-	}
-}
-
 var proofTypeOrder = []string{"awsproc", "ssh", "k8s", "git", "npm"}
 
-// proofModeLabel keeps "all" as an alias now that every proof type is a
-// precision type.
-func proofModeLabel(string) string {
-	return "precision"
-}
-
-func proofCompletionLabel(string) string {
-	return "Precision proof complete"
-}
-
-func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string) []manifest.Canary {
+func selectProofCanaries(active []manifest.Canary, typeFilter string) []manifest.Canary {
 	latestByType := map[string]manifest.Canary{}
 	for _, c := range active {
 		if !isPrecisionCanaryType(c.Type) {
@@ -1230,13 +754,6 @@ func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string
 		}
 	}
 	return out
-}
-
-func buildProofRecipe(c manifest.Canary) (proofRecipe, error) {
-	if isPrecisionCanaryType(c.Type) {
-		return buildPrecisionProofRecipe(c)
-	}
-	return proofRecipe{}, fmt.Errorf("unsupported proof type %q", c.Type)
 }
 
 func buildPrecisionProofRecipe(c manifest.Canary) (proofRecipe, error) {

@@ -149,7 +149,7 @@ After upgrade, run from a pilot client:
 
 ```sh
 snare doctor --test
-snare prove --run --report --redact --format json --output proof.json
+snare prove --run
 ```
 
 ### Security upgrade from v0.4.0 or earlier

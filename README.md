@@ -103,7 +103,7 @@ snare arm --webhook https://discord.com/api/webhooks/YOUR/WEBHOOK
   profile, host, cluster, repository, or package scope. Passive reads do not fire them.
 
   Next:
-    snare prove --run   safely trip each precision canary and confirm snare recorded it
+    snare prove         show how to trip each canary on purpose
     snare doctor        check health any time; it says what to fix
   Remove everything with `snare disarm`.
 ```
@@ -179,7 +179,7 @@ Everyday:
 
 ```sh
 snare arm [--webhook <url>]  # plant precision canaries; test alert when new ones are planted
-snare prove --run            # safely trip each precision canary and confirm the hit was recorded
+snare prove [--run]          # show, or run, the command that trips each canary
 snare doctor                 # health check; says what to fix
 snare status                 # canaries and when each last fired
 snare events                 # alert history
@@ -198,7 +198,6 @@ snare repair                 # re-register canaries when doctor reports drift (a
 snare scan                   # check planted files on disk, offline
 snare test                   # send a test alert only
 snare doctor --test          # health check plus a live callback test
-snare prove --format json --redact --output proof.json  # share-safe proof report
 snare events --summary       # ASN and user-agent breakdown
 snare config                 # show config, including the callback base
 snare config set webhook <url>  # change where alerts go
@@ -208,7 +207,7 @@ snare disarm --purge         # remove canaries and the state folder
 snare uninstall              # remove everything, including the binary
 ```
 
-`snare prove --run` plants nothing new. It runs isolated temporary copies of your canaries on unique callback paths, checks the matching events arrive, and leaves your files unchanged. It proves the snippet fires, not how it interacts with the rest of your configuration or whether your webhook delivered; see [detection contracts](docs/detection-contracts.md#correlation-in-cli-proof-reports).
+`snare prove --run` runs each trigger command against your planted files and checks the callback reaches the receiver, so expect real alerts. It does not check that your webhook delivered them.
 
 In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare repair` if it suggests it.
 

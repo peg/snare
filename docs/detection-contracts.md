@@ -32,24 +32,15 @@ Retired types (`azure`, `docker`, `github`, `stripe`, `generic`, `openai`,
 `anthropic`, `huggingface`, `pypi`, `terraform`, `mcp`) can no longer be
 planted. Existing instances keep alerting and can be removed with `snare disarm`.
 
-## Correlation in CLI proof reports
+## Proving a canary
 
-`snare prove --run` first verifies that the recorded planted snippet is still
-present and unchanged. It then invokes the selected client against an isolated
-temporary copy of that snippet, adding a random 128-bit identifier to the
-callback path. The original configuration is not edited. A passing report must
-contain a stable event ID and the exact proof identifier from that invocation;
-an unrelated callback or a full recent-event page cannot satisfy the proof.
-The receiver filters by proof identifier before limiting the returned history.
-`snare doctor --test` and `snare repair` use the same correlation for their
-synthetic callback checks. Older receivers without this contract must be
-upgraded before these checks can pass.
-
-This validates the selected snippet's client behavior and callback persistence.
-It does not validate interactions with the rest of the original configuration,
-establish the caller's intent, or confirm downstream webhook delivery. A proof
-identifier is only correlation metadata: it does not authorize requests or
-suppress alerts. Callback bodies remain unread.
+`snare prove` prints the client command that trips each planted canary.
+`--run` runs it against the planted file and waits for a new event on that
+token, so it sends a real alert. `snare doctor --test` and `snare repair`
+instead call the device's test token with a random 128-bit proof identifier
+in the callback path, and pass only when an event carrying that identifier is
+stored. A proof identifier is correlation metadata only: it does not authorize
+requests or suppress alerts. Callback bodies remain unread.
 
 ## Retired types
 
