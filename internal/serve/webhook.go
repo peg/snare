@@ -247,7 +247,7 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	if loc == "" {
 		loc = "unknown"
 	}
-	network := e.ASNOrg
+	network := discordEscaper.Replace(e.ASNOrg)
 	if network == "" {
 		network = e.IP
 	}
@@ -271,7 +271,7 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 		{"name": "IP", "value": e.IP, "inline": true},
 		{"name": "Location", "value": loc, "inline": true},
 		{"name": "Network", "value": network, "inline": true},
-		{"name": "UA", "value": "`" + truncate(e.UserAgent, 120) + "`", "inline": false},
+		{"name": "UA", "value": "`" + strings.ReplaceAll(truncate(e.UserAgent, 120), "`", "'") + "`", "inline": false},
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]interface{}{"name": "New destination", "value": e.NewDestinationHost, "inline": false})
@@ -281,8 +281,8 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]interface{}{
-			"name":   "⚠️ Likely AI agent",
-			"value":  fmt.Sprintf("Request from **%s** — cloud infrastructure", e.ASNOrg),
+			"name":   "Cloud infrastructure",
+			"value":  fmt.Sprintf("Request from **%s** — cloud infrastructure", discordEscaper.Replace(e.ASNOrg)),
 			"inline": false,
 		})
 	}
@@ -293,6 +293,7 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	}
 
 	return map[string]interface{}{
+		"allowed_mentions": map[string]interface{}{"parse": []string{}},
 		"embeds": []map[string]interface{}{
 			{
 				"title":     title,
@@ -324,7 +325,7 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 		{"title": "Token", "value": "`" + e.TokenID + "`", "short": "false"},
 		{"title": "IP", "value": e.IP, "short": "true"},
 		{"title": "Location", "value": loc, "short": "true"},
-		{"title": "UA", "value": truncate(e.UserAgent, 100), "short": "false"},
+		{"title": "UA", "value": slackEscaper.Replace(truncate(e.UserAgent, 100)), "short": "false"},
 	}
 	if e.NewDestinationHost != "" {
 		fields = append(fields, map[string]string{"title": "New destination", "value": e.NewDestinationHost, "short": "false"})
@@ -335,7 +336,7 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]string{
 			"title": "⚠️ Source",
-			"value": "Cloud infrastructure: " + e.ASNOrg,
+			"value": "Cloud infrastructure: " + slackEscaper.Replace(e.ASNOrg),
 			"short": "false",
 		})
 	}
@@ -434,3 +435,11 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// Request headers are attacker-controlled; keep them out of Slack's
+// <link|text> syntax.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// AS names are chosen by whoever registers the AS.
+var discordEscaper = strings.NewReplacer("\\", "\\\\", "*", "\\*", "_", "\\_", "~", "\\~", "`", "\\`", "|", "\\|",
+	">", "\\>", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "<", "\\<", "@", "\\@", "#", "\\#", ":", "\\:")

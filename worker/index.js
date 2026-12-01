@@ -153,18 +153,24 @@ export default {
       const callbackOnly = !!env.API_HOSTS && !env.API_HOSTS.split(",").map(h => h.trim().toLowerCase()).includes(url.hostname);
       const match = callbackMatch(url.pathname);
       if (callbackOnly && !match) return new Response("not found", { status: 404 });
-      if (!env.SNARE_DB) {
-        if (!match && url.pathname !== "/health" && !url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
+      let broken = env.SNARE_DB ? null : "storage_unavailable";
+      if (!broken) try { storeLimits(env); } catch { broken = "configuration_invalid"; }
+      if (broken && match) {
+        console.error(`CALLBACK_DROPPED reason=${broken}`);
+        return decoyResponse(request, match[2] || "");
+      }
+      if (broken === "storage_unavailable") {
+        if (url.pathname !== "/health" && !url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
         throw new PolicyError(503, "storage_unavailable", "transactional storage is not configured");
       }
-      try { storeLimits(env); } catch { throw new PolicyError(503, "configuration_invalid", "STORE_LIMITS is invalid"); }
+      if (broken) throw new PolicyError(503, "configuration_invalid", "STORE_LIMITS is invalid");
       if (url.pathname === "/health") {
         return json({ status: "ok", environment: env.SNARE_ENVIRONMENT || "production",
           version: env.CF_VERSION_METADATA || {}, storage: "d1",
           delivery: env.WEBHOOK_DELIVERY_QUEUE ? "queue" : "outbox",
           enrollment: env.ENROLLMENT_MODE || "open", maintenance: env.MAINTENANCE === "1", ts: new Date().toISOString() });
       }
-      if (env.MAINTENANCE === "1") throw new PolicyError(503, "maintenance", "receiver is in maintenance; retry later", 300);
+      if (env.MAINTENANCE === "1" && !match) throw new PolicyError(503, "maintenance", "receiver is in maintenance; retry later", 300);
       if (url.pathname.startsWith("/api/")) {
         await enforceSourceRateLimit(request, env, url.pathname === "/api/devices" ? "enrollment" : "api");
         const routes = { "/api/devices": handleCreateDevice, "/api/register": handleRegister,
@@ -178,12 +184,19 @@ export default {
         return json({ error: "not found" }, 404);
       }
       if (match) {
-        await enforceSourceRateLimit(request, env, "callback");
-        // Callback bodies are never accessed, including while awaiting durable
-        // storage. An acknowledgement describes ingestion, not webhook receipt.
-        const metadata = extractMetadata(request, url);
-        metadata.proof_id = (match[2] || "").match(/^\/proof\/([0-9a-f]{32})(?:\/|$)/)?.[1] || null;
-        await processAlert(match[1], metadata, env, ctx);
+        // A callback always gets the reply a real service would send. A 429,
+        // 503 or error body would tell whoever holds the token that this is
+        // a canary receiver, or that its alerts are being dropped.
+        try {
+          if (env.MAINTENANCE === "1") throw new PolicyError(503, "maintenance", "maintenance");
+          await enforceSourceRateLimit(request, env, "callback");
+          // Callback bodies are never accessed, including while awaiting durable storage.
+          const metadata = extractMetadata(request, url);
+          metadata.proof_id = (match[2] || "").match(/^\/proof\/([0-9a-f]{32})(?:\/|$)/)?.[1] || null;
+          await processAlert(match[1], metadata, env, ctx);
+        } catch (error) {
+          console.error(`CALLBACK_DROPPED reason=${error instanceof PolicyError ? error.code : "internal"}`);
+        }
         return decoyResponse(request, match[2] || "");
       }
       return new Response("not found", { status: 404 });
@@ -360,7 +373,6 @@ async function processAlert(token, metadata, env, ctx) {
   const messages = suppression ? [] : await Promise.all(webhooks.map(url =>
     createDeliveryMessage(url, event, meta, { tokenRevision: revision })));
   const admitted = await storeFor(env).saveEvent(event, messages);
-  if (!admitted) console.error("EVENT_ADMISSION_LIMITED");
   if (!admitted) throw new PolicyError(429, "event_admission_limited", "event admission limit reached or registration changed", 60);
   if (messages.length) ctx.waitUntil(dispatchOutbox(env, { resolveWebhooks, forwardAlert }).catch(() => console.error("DELIVERY_DISPATCH_FAILED")));
 }
@@ -591,11 +603,11 @@ async function forwardAlert(webhookURL, event, meta = {}, env = {}, { deliveryId
   return response;
 }
 
-function buildDiscordPayload(event, meta, type, fromCloud) {
+export function buildDiscordPayload(event, meta, type, fromCloud) {
   const isTest   = event.is_test;
   const ts       = event.timestamp.replace("T", " ").replace(/\.\d+Z$/, " UTC");
   const location = [event.city, event.country].filter(Boolean).join(", ") || "unknown";
-  const network  = event.asnOrg ? `${event.asnOrg} (AS${event.asn})` : (event.ip || "unknown");
+  const network  = event.asnOrg ? `${discordText(event.asnOrg)} (AS${event.asn})` : (event.ip || "unknown");
 
   let title;
   if (isTest) {
@@ -613,7 +625,7 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
     { name: "IP",       value: event.ip || "unknown", inline: true  },
     { name: "Location", value: location,              inline: true  },
     { name: "Network",  value: network,               inline: true  },
-    { name: "UA",       value: `\`${(event.userAgent || "unknown").slice(0, 120)}\``, inline: false },
+    { name: "UA",       value: discordCode((event.userAgent || "unknown").slice(0, 120)), inline: false },
   ];
 
   if (event.new_destination_host) {
@@ -623,13 +635,13 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
 
   // SDK hints — show what SDK/service was being called (from headers, not body)
   if (event.sdkHints?.amzTarget) {
-    fields.push({ name: "AWS Target", value: `\`${event.sdkHints.amzTarget}\``, inline: true });
+    fields.push({ name: "AWS Target", value: discordCode(event.sdkHints.amzTarget), inline: true });
   }
 
   if (fromCloud && !isTest) {
     fields.push({
       name:   "Cloud infrastructure",
-      value:  `Request originated from **${event.asnOrg}** — cloud infrastructure`,
+      value:  `Request originated from **${discordText(event.asnOrg)}** — cloud infrastructure`,
       inline: false,
     });
   }
@@ -645,6 +657,7 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
   // NO body field — never included, by design
 
   return {
+    allowed_mentions: { parse: [] },
     embeds: [{
       title,
       color:     isTest ? 0x888888 : type.color,
@@ -655,7 +668,14 @@ function buildDiscordPayload(event, meta, type, fromCloud) {
   };
 }
 
-function buildSlackPayload(event, meta, type, fromCloud) {
+// Request headers are attacker-controlled: keep them inside one code span
+// and out of Slack's <link|text> syntax.
+const discordCode = value => `\`${String(value).replaceAll("`", "'")}\``;
+// AS names are chosen by whoever registers the AS, so they get the same care as a user agent.
+const discordText = value => String(value).replace(/[\\*_~`|>[\]()<@#:]/g, "\\$&");
+const slackText = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+export function buildSlackPayload(event, meta, type, fromCloud) {
   const isTest   = event.is_test;
   const location = [event.city, event.country].filter(Boolean).join(", ") || "unknown";
 
@@ -672,7 +692,7 @@ function buildSlackPayload(event, meta, type, fromCloud) {
     { title: "Token",    value: `\`${event.token}\``,                         short: false },
     { title: "IP",       value: event.ip || "unknown",                        short: true  },
     { title: "Location", value: location,                                     short: true  },
-    { title: "UA",       value: (event.userAgent || "unknown").slice(0, 100), short: false },
+    { title: "UA",       value: slackText((event.userAgent || "unknown").slice(0, 100)), short: false },
   ];
 
   if (event.new_destination_host) {
@@ -681,7 +701,7 @@ function buildSlackPayload(event, meta, type, fromCloud) {
   if (event.notice) fields.push({ title: "Note", value: COALESCED, short: false });
 
   if (fromCloud && !isTest) {
-    fields.push({ title: "⚠️ Source", value: `Cloud infrastructure: ${event.asnOrg}`, short: false });
+    fields.push({ title: "⚠️ Source", value: `Cloud infrastructure: ${slackText(event.asnOrg)}`, short: false });
   }
 
   return {

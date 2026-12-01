@@ -1237,3 +1237,24 @@ func TestCallbackRoutesUnderAnyInstallPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertPayloadsKeepHostileUserAgentInert(t *testing.T) {
+	e := event{TokenID: "tok_fmt00001", Timestamp: "2026-12-01T00:00:00Z", UserAgent: "x` [a](https://evil.example) <https://evil.example|ok> &"}
+	discord, _ := json.Marshal(buildDiscordPayload(e, nil, canaryTypeMeta{Name: "AWS"}, false))
+	if !strings.Contains(string(discord), "`x' [a](https://evil.example)") || !strings.Contains(string(discord), `"allowed_mentions":{"parse":[]}`) {
+		t.Fatalf("discord payload: %s", discord)
+	}
+	slack, _ := json.Marshal(buildSlackPayload(e, nil, canaryTypeMeta{Name: "AWS"}, false))
+	if !strings.Contains(string(slack), `\u0026lt;https://evil.example|ok\u0026gt; \u0026amp;`) {
+		t.Fatalf("slack payload: %s", slack)
+	}
+	e.ASNOrg = "Evil [x](https://evil.example) <b>"
+	discord, _ = json.Marshal(buildDiscordPayload(e, nil, canaryTypeMeta{Name: "AWS"}, true))
+	if strings.Contains(string(discord), "[x](https") {
+		t.Fatalf("discord AS name: %s", discord)
+	}
+	slack, _ = json.Marshal(buildSlackPayload(e, nil, canaryTypeMeta{Name: "AWS"}, true))
+	if strings.Contains(string(slack), `\u003cb\u003e`) {
+		t.Fatalf("slack AS name: %s", slack)
+	}
+}

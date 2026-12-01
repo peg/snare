@@ -280,11 +280,11 @@ describe("Cloudflare runtime with real D1", () => {
     expect(outbound).toHaveLength(2);
   });
 
-  it("does not acknowledge or retain an event whose outbox insert rolls back", async () => {
+  it("does not retain an event whose outbox insert rolls back", async () => {
     const owner = await enroll();
     await register(owner);
     await rows("CREATE TRIGGER injected_delivery_failure BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT, 'runtime outbox failure'); END;");
-    expect((await callback(`/proof/${PROOF}`)).status).toBe(503);
+    expect((await callback(`/proof/${PROOF}`)).status).toBe(200);
     expect(await rows("SELECT COUNT(*) AS count FROM events")).toEqual([{ count: 0 }]);
     expect(await rows("SELECT COUNT(*) AS count FROM deliveries")).toEqual([{ count: 0 }]);
     expect(outbound).toHaveLength(0);
