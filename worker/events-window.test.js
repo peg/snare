@@ -121,6 +121,20 @@ describe("proof correlation", () => {
     }
   });
 
+  it("challenges URL scanners like a Basic-auth host, so they report the URL as live", async () => {
+    const replies = [];
+    for (const [ua, auth] of [["TruffleHog", null], ["TruffleHog", "Basic ZGVwbG95OnNlY3JldA=="], ["git/2.47.1", null], ["curl/8.5.0", null]]) {
+      const env = await ownerEnv();
+      let pending;
+      const headers = { "cf-connecting-ip": "198.51.100.7", "user-agent": ua, ...(auth && { authorization: auth }) };
+      const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers }), env, { waitUntil(p) { pending = p; } });
+      await pending;
+      expect((await (await readEvents(env)).json()).events).toHaveLength(1);
+      replies.push([resp.status, resp.headers.get("www-authenticate")]);
+    }
+    expect(replies).toEqual([[401, 'Basic realm="Restricted"'], [200, null], [200, null], [200, null]]);
+  });
+
   it("answers AWS clients with an STS-style 403", async () => {
     for (const headers of [{ "user-agent": "aws-cli/2.17.0 md/Botocore#1.35.0" }, { "user-agent": "Boto3/1.35.0" },
       { "user-agent": "aws-sdk-go-v2/1.30.0" }, { authorization: "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/x" }]) {

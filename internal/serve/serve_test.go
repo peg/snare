@@ -71,6 +71,31 @@ func TestHandleCanary_jsonClientsGet401(t *testing.T) {
 	}
 }
 
+func TestHandleCanary_basicChallengeForURLScanners(t *testing.T) {
+	s := testServer(t)
+	for _, c := range []struct {
+		ua, auth string
+		code     int
+	}{
+		{"TruffleHog", "", http.StatusUnauthorized},
+		{"TruffleHog", "Basic ZGVwbG95OnNlY3JldA==", http.StatusOK},
+		{"git/2.47.1", "", http.StatusOK},
+		{"curl/8.5.0", "", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/k7f2q9xw/test-token-abc123", nil)
+		req.Header.Set("User-Agent", c.ua)
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		rr := httptest.NewRecorder()
+		s.handleCanary(rr, req)
+		challenged := rr.Header().Get("WWW-Authenticate") == `Basic realm="Restricted"`
+		if rr.Code != c.code || challenged != (c.code == http.StatusUnauthorized) {
+			t.Errorf("%s auth=%q: got %d %q", c.ua, c.auth, rr.Code, rr.Header().Get("WWW-Authenticate"))
+		}
+	}
+}
+
 func TestHandleCanary_awsClientsGet403(t *testing.T) {
 	s := testServer(t)
 	for _, h := range [][2]string{

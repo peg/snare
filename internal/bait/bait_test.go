@@ -3,6 +3,7 @@ package bait_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1077,5 +1078,70 @@ func TestRemoveDotenvCanaryAtLegacyPath(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("legacy ~/.env canary still exists after Remove")
+	}
+}
+
+// URL scanners end a credentialed URL's path at the first character outside
+// [\w/], so the planted line must be one URL with only those in its path.
+var scannerURL = regexp.MustCompile(`^https://[a-z-]+:[0-9a-f]{40}@[a-z.]+(/\w+)+$`)
+
+func TestGitCredsLineIsOneScannableURL(t *testing.T) {
+	p := bait.Params{
+		TokenID:     "0123456789abcdef0123456789abcdef",
+		CallbackURL: "https://edge.example.net/k7f2q9xw/0123456789abcdef0123456789abcdef",
+		FakeToken:   "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83",
+		Decor:       bait.NewDecor(bait.TypeGitCreds, ""),
+	}
+	path := filepath.Join(t.TempDir(), ".git-credentials")
+	placed, err := bait.Plant(bait.TypeGitCreds, p, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(placed.Content)
+	if line != "https://"+p.Account+":"+p.FakeToken+"@edge.example.net/k7f2q9xw/"+p.TokenID || !scannerURL.MatchString(line) {
+		t.Fatalf("line = %q", line)
+	}
+	// Planted into a new file, it is still removed by cutting its line, so
+	// real credentials Git's store helper adds later survive teardown.
+	if placed.Mode != manifest.ModeAppend {
+		t.Fatalf("mode = %s, want append", placed.Mode)
+	}
+	real := "https://me:hunter2@git.example.com\n"
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append([]byte(real), data...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := manifest.Canary{ID: p.TokenID, Type: string(bait.TypeGitCreds), Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != real {
+		t.Fatalf("after teardown = %q, want the real line kept", data)
+	}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("file snare created was left behind empty")
+	}
+}
+
+func TestScannerTrapsRefuseCutPaths(t *testing.T) {
+	p := bait.Params{TokenID: "0123456789abcdef0123456789abcdef", CallbackURL: "https://edge.example.net/snare-cb/0123456789abcdef0123456789abcdef",
+		FakeToken: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", Decor: bait.NewDecor(bait.TypeGitCreds, "")}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, filepath.Join(t.TempDir(), ".git-credentials"), true, true); err == nil {
+		t.Fatal("planted a URL a scanner would cut at the hyphen")
 	}
 }

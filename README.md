@@ -142,8 +142,11 @@ The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <
 | `aws` | `~/.aws/config` | The AWS CLI, or an SDK that supports `endpoint_url`, uses the profile | High |
 | `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
 | `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
+| `git-credentials` | `~/.git-credentials` | A secret scanner such as TruffleHog tests the stored URL, or something fetches it | High |
 
 **High** canaries fire on active use by anyone: a person, a compromised agent or a scanner.
+
+`git-credentials` needs a callback path made only of letters, digits and `_` (the hosted receiver's is), because scanners cut the URL at any other character. It is removed by cutting its line, so credentials Git stores in the same file later are kept.
 
 Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe`, `generic`, `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` were retired because they relied on unsupported or unusual client behavior, or fired during normal work. Existing instances keep alerting and stay visible and removable.
 
@@ -189,7 +192,7 @@ snare disarm                 # remove all canaries (keep config)
 More:
 
 ```sh
-snare arm --select | --all   # pick canaries, or plant all 8 types
+snare arm --select | --all   # pick canaries, or plant all 9 types
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)

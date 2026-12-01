@@ -31,6 +31,7 @@ const (
 	TypePyPIUpload Type = "pypi-upload"
 	TypeAWSProc    Type = "awsproc"
 	TypeGit        Type = "git"
+	TypeGitCreds   Type = "git-credentials"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
@@ -106,8 +107,13 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 	_, statErr := os.Stat(targetPath)
 	fileExists := statErr == nil
 	mode := manifest.ModeNewFile
-	if fileExists {
+	// The store helper may later add real credentials to a file snare
+	// created, so git-credentials is always removed by cutting its line.
+	if fileExists || t == TypeGitCreds {
 		mode = manifest.ModeAppend
+	}
+	if t == TypeGitCreds && !scannerPathPattern.MatchString(params.CallbackURL) {
+		return nil, fmt.Errorf("callback URL %q has a path character outside [A-Za-z0-9_/]; URL scanners would cut it short", params.CallbackURL)
 	}
 
 	// Appending a second [distutils] block would produce an invalid .pypirc.
@@ -363,23 +369,14 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 		return fmt.Errorf("%s: canary ID still present after excision — duplicate entry? Use --force", c.Path)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	_, err = tmp.WriteString(newContent)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp.Name(), origMode)
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+	// A git-credentials file snare created is deleted rather than left empty.
+	if newContent == "" && c.Type == string(TypeGitCreds) {
+		err = os.Remove(path)
+	} else {
+		err = writeAtomic(path, newContent, origMode)
 	}
 	if err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("replacing %s: %w", c.Path, err)
+		return fmt.Errorf("removing canary from %s: %w", c.Path, err)
 	}
 
 	// Clean up the .bak file now that the canary content has been safely removed.
@@ -387,6 +384,27 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 
 	fmt.Printf("  removed canary block from %s\n", c.Path)
 	return nil
+}
+
+func writeAtomic(path, content string, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	_, err = tmp.WriteString(content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), mode)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // BackupPath returns where the pre-plant copy of path is kept. Backups live
@@ -483,6 +501,8 @@ func DefaultPaths(t Type) ([]string, error) {
 		// Append a credential.helper entry to ~/.gitconfig
 		// Scoped to a fake internal git server hostname
 		return []string{filepath.Join(home, ".gitconfig")}, nil
+	case TypeGitCreds:
+		return []string{filepath.Join(home, ".git-credentials")}, nil
 	default:
 		return nil, fmt.Errorf("no default paths for type %s", t)
 	}
@@ -527,6 +547,10 @@ var goos = runtime.GOOS
 
 // Callback URLs are interpolated into sh, cmd.exe and config syntaxes, so
 // they are limited to characters that are inert in all of them.
+// scannerPathPattern is the callback URL shape a URL scanner keeps whole:
+// its path ends at the first character outside [\w/].
+var scannerPathPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_]+)+$`)
+
 var callbackURLPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/?$`)
 
 // CheckCallbackURL rejects callback URLs that are unsafe to plant.
@@ -535,6 +559,13 @@ func CheckCallbackURL(u string) error {
 		return fmt.Errorf("callback URL %q contains characters that are unsafe in planted shell hooks", u)
 	}
 	return nil
+}
+
+// withUserinfo puts user:secret into a callback URL that CheckCallbackURL
+// accepted, so neither part needs escaping.
+func withUserinfo(u, user, secret string) string {
+	scheme, rest, _ := strings.Cut(u, "://")
+	return scheme + "://" + user + ":" + secret + "@" + rest
 }
 
 // windowsCurl is an absolute path so a curl.exe in the working directory
@@ -749,5 +780,15 @@ credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{h
 [credential "https://git.{{.ProfileName}}.io"]
 	username = {{.Account}}
 	helper = !sh -c 'curl -sf {{.CallbackURL}}/credential -o /dev/null 2>/dev/null; echo ""; exit 1'
+`)),
+
+	// GitCreds: one credential line in ~/.git-credentials, the file Git's
+	// store helper writes. Secret scanners that test URL credentials
+	// (TruffleHog's URI detector) request it, so it fires during a harvest
+	// even if nobody uses the credential. The path must stay within [\w/]:
+	// that detector cuts the URL at the first other character.
+	TypeGitCreds: template.Must(template.New("git-credentials").Funcs(template.FuncMap{"userinfo": withUserinfo}).Parse(
+		`
+{{userinfo .CallbackURL .Account .FakeToken}}
 `)),
 }

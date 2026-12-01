@@ -54,12 +54,13 @@ func TestFindCanaryURL(t *testing.T) {
 	hosts := map[string]bool{"edge.example.net": true}
 	hex := "0123456789abcdef0123456789abcdef"
 	for content, want := range map[string]string{
-		"x https://any.example/c/lab-" + hex + "/ssh y":       "https://any.example/c/lab-" + hex + "/ssh",
-		"server: https://edge.example.net/k3vq7z2m/" + hex:    "https://edge.example.net/k3vq7z2m/" + hex,
-		"https://www.gravatar.com/avatar/" + hex:              "",
-		"https://git.example/repo/commit/" + hex + "01234567": "",
-		"https://edge.example.net/k3vq7z2m/" + hex + "ff":     "",
-		"https://edge.example.net/a-b/" + hex:                 "",
+		"x https://any.example/c/lab-" + hex + "/ssh y":            "https://any.example/c/lab-" + hex + "/ssh",
+		"server: https://edge.example.net/k3vq7z2m/" + hex:         "https://edge.example.net/k3vq7z2m/" + hex,
+		"https://www.gravatar.com/avatar/" + hex:                   "",
+		"https://git.example/repo/commit/" + hex + "01234567":      "",
+		"https://edge.example.net/k3vq7z2m/" + hex + "ff":          "",
+		"https://edge.example.net/a-b/" + hex:                      "",
+		"https://ci-bot:4e1243bd@edge.example.net/k3vq7z2m/" + hex: "https://ci-bot:4e1243bd@edge.example.net/k3vq7z2m/" + hex,
 	} {
 		if got := findCanaryURL(content, hosts); got != want {
 			t.Fatalf("findCanaryURL(%q) = %q, want %q", content, got, want)
