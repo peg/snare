@@ -556,7 +556,7 @@ func cmdStatus(args []string) {
 		fmt.Println()
 	}
 	if anyUnregistered {
-		fmt.Println("  Some canaries are no longer registered and will not alert. Run `snare repair`.")
+		fmt.Println("  Some canaries are no longer registered and will not alert. Run `snare arm`.")
 		fmt.Println()
 	}
 	if anyUnknown {

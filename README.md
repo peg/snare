@@ -186,7 +186,7 @@ snare events                 # alert history
 snare disarm                 # remove all canaries (keep config)
 ```
 
-`snare arm` is idempotent: running it again skips canaries already planted and adds any that are missing.
+`snare arm` is idempotent: running it again adds missing canaries, re-registers every canary with the receiver, and re-enrolls a device the receiver has forgotten. `snare repair` and `snare sync` still work as aliases.
 
 More:
 
@@ -194,7 +194,6 @@ More:
 snare arm --select | --all   # pick canaries, or plant all 9 types
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
-snare repair                 # re-register canaries when doctor reports drift (alias: sync)
 snare scan                   # check planted files on disk, offline
 snare test                   # send a test alert only
 snare doctor --test          # health check plus a live callback test
@@ -209,7 +208,7 @@ snare uninstall              # remove everything, including the binary
 
 `snare prove --run` runs each trigger command against your planted files and checks the callback reaches the receiver, so expect real alerts. It does not check that your webhook delivered them.
 
-In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare repair` if it suggests it.
+In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare arm` to re-register.
 
 ---
 

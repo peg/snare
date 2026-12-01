@@ -36,8 +36,7 @@ planted. Existing instances keep alerting and can be removed with `snare disarm`
 
 `snare prove` prints the client command that trips each planted canary.
 `--run` runs it against the planted file and waits for a new event on that
-token, so it sends a real alert. `snare doctor --test` and `snare repair`
-instead call the device's test token with a random 128-bit proof identifier
+token, so it sends a real alert. `snare doctor --test` instead calls the device's test token with a random 128-bit proof identifier
 in the callback path, and pass only when an event carrying that identifier is
 stored. A proof identifier is correlation metadata only: it does not authorize
 requests or suppress alerts. Callback bodies remain unread.

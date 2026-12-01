@@ -110,47 +110,28 @@ func webhookSummary(webhookURL string) string {
 	}
 }
 
-const usage = `snare — compromise detection for AI agents via deception
+const usage = `snare — canary credentials that alert when something uses them
 
 Quick start:
-  snare arm --webhook <url>    arm this machine (init + plant precision canaries + test)
-  snare disarm                 remove all canaries and clean up
-  snare status                 show active canaries
+  snare arm --webhook <url>    plant canaries, send a test alert; re-run any time to repair
+  snare status                 canaries and when each last fired
+  snare doctor [--test]        health check; says what to fix
+  snare events                 alert history
+  snare disarm                 remove all canaries
 
-Commands:
-  snare arm [flags]            one-command setup: init + plant + test
-  snare disarm [flags]         one-command teardown
-  snare status                 show active canaries
-  snare scan                   check canary integrity on disk
-  snare repair                 safely re-sync token registrations + test health
-  snare sync                   alias for snare repair
-  snare prove [flags]          print, or run, the command that trips each canary
-  snare events                 fetch recent alert events from snare.sh
-  snare test                   fire a test alert to verify your webhook
-  snare doctor [--test]        confidence screen: config, API, canaries, ownership, callbacks
-  snare config                 show current config
-  snare config set webhook <url>  update webhook URL
-  snare serve [flags]          run self-hosted callback server (replaces snare.sh)
-
-Advanced:
-  snare init                   initialize snare on this machine
-  snare plant [flags]          plant individual canary credentials
+More:
+  snare prove [--run]          show, or run, the command that trips each canary
+  snare plant [flags]          plant one canary
   snare teardown [flags]       remove specific canaries
-  snare rotate                 rotate device secret (if leaked)
-  snare uninstall [-y] [--force]  disarm + remove config + remove binary
+  snare scan                   check planted files on disk, offline
+  snare test                   send a test alert
+  snare config [set webhook <url>]  show config, or change where alerts go
+  snare rotate                 rotate the device secret if config.json leaked
+  snare init                   set up without planting
+  snare serve [flags]          run the self-hosted receiver
+  snare uninstall [-y] [--force]  remove canaries, state and the binary
 
-Flags (arm):
-  --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
-                               also: SNARE_WEBHOOK env var
-  --label <name>               name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
-  --all                        plant all canary types
-  --select                     interactive checklist to pick which canaries to arm
-  --dry-run                    show what would be planted without writing
-  --state-dir <path>           folder for local state on first arm/init (default: ask, or a random bland name)
-
-Flags (prove):
-  --type <type>                proof canary type: awsproc, ssh, k8s, git, or npm
-  --run                        run them (real alerts) and check each callback
+arm, doctor, prove and serve take --help.
 
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
@@ -196,7 +177,7 @@ func Run(args []string, version string) {
 	}
 
 	switch cmd {
-	case "arm":
+	case "arm", "repair", "sync":
 		cmdArm(rest)
 	case "disarm":
 		cmdDisarm(rest)
@@ -210,8 +191,6 @@ func Run(args []string, version string) {
 		cmdStatus(rest)
 	case "scan":
 		cmdScan(rest)
-	case "repair", "sync":
-		cmdRepair(rest)
 	case "prove":
 		cmdProve(rest)
 	case "events":

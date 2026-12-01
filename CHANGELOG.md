@@ -16,6 +16,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - New installs plant callback URLs under a random path instead of `/c/`, so canaries from different installs share no fixed URL. Receivers answer any such path, including `/c/`, so existing canaries keep alerting. A `SNARE_CALLBACK_BASE` with a path is still used as is; one without a path now gets a random path per machine, which needs an updated receiver and a proxy that forwards it (see [Callback domains](docs/custom-domain.md)).
 - Receivers answer AWS CLI and SDK requests with the error AWS returns for an unknown key instead of an image.
 - Receivers answer an uncredentialed TruffleHog request for a bare callback URL with a Basic-auth challenge.
+- `snare repair` and `snare sync` are now aliases of `snare arm`, which re-registers every active canary and re-enrolls a device the receiver forgot. Unlike the old repair, they also set up an uninitialized machine and plant or restore missing canaries; scripts that ran `snare sync` will now plant.
+- `snare arm` ends with one command that trips a canary for real, and `snare --help` leads with five commands.
 
 ### Removed
 - The `snare serve` web dashboard, its login and `--dashboard-token`. Use `snare events` or your webhook destination.

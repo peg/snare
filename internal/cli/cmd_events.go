@@ -101,7 +101,7 @@ func cmdEvents(args []string) {
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			resp.Body.Close()
-			fmt.Fprintf(os.Stderr, "  ✗ auth failed — run `snare repair` to re-sync registrations and auth\n")
+			fmt.Fprintf(os.Stderr, "  ✗ auth failed — run `snare arm` to re-sync registrations\n")
 			authFailed = true
 			break
 		}
