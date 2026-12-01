@@ -102,7 +102,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 
 | Type | Location | Mechanism | Trigger | Reliability |
 |------|----------|-----------|---------|-------------|
-| `awsproc` | `~/.aws/config` | `credential_process` shell command | AWS SDK credential resolution | Precision |
+| `awsproc` | `~/.aws/config` | `credential_process` callback command | AWS SDK credential resolution | Precision |
 | `ssh` | `~/.ssh/config` | `ProxyCommand curl` callback | SSH connection attempt | Precision |
 | `k8s` | `~/.kube/<name>.yaml` | kubeconfig `server` URL | Any `kubectl` call | Precision |
 | `git` | `~/.gitconfig` | scoped URL rewrite | Fake-host clone or remote lookup | Precision |
@@ -116,6 +116,8 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `openai` | `~/.env.bak` | `OPENAI_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
 | `anthropic` | `~/.env.local.bak` | `ANTHROPIC_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
 | `huggingface` | `~/.env.hf.bak` | `HF_INFERENCE_ENDPOINT` redirect | Agent loads dotenv and uses inference | Low |
+
+On Windows, `~` is `%USERPROFILE%`, and the `gcp`, `pypi` and `terraform` canaries use their `%APPDATA%` locations instead.
 
 **Precision reliability** = callback is wired into SDK/OS credential plumbing and requires active attempted use of the planted fake profile, host, or context.
 
@@ -135,10 +137,16 @@ source_profile = prod-admin-source
 
 # Hidden credential_process source (fires the callback)
 [profile prod-admin-source]
-credential_process = sh -c 'curl -sf https://snare.sh/c/{token} >/dev/null 2>&1; echo "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
+credential_process = sh -c 'r=$(curl -sf "<callback-url>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
 ```
 
-**Firing timeline** for `aws s3 ls --profile prod-admin`:
+Windows has no `sh`, and AWS SDK for Go v2 corrupts quoted `credential_process` commands there ([aws/aws-sdk-go-v2#2879](https://github.com/aws/aws-sdk-go-v2/issues/2879)), so the Windows source profile calls the built-in curl by absolute path (`%SystemRoot%\System32\curl.exe`) and prints nothing:
+
+```ini
+credential_process = C:\Windows\System32\curl.exe -s -o NUL --max-time 5 <callback-url>
+```
+
+**Firing timeline** (Linux, macOS) for `aws s3 ls --profile prod-admin`:
 
 ```
 T+0.00s  AWS SDK begins credential resolution for profile prod-admin
@@ -150,9 +158,11 @@ T+0.02s  SDK receives {"Version":1,"AccessKeyId":"AKIA...","SecretAccessKey":"..
 T+0.03s  SDK attempts real AWS API call with fake creds → fails
 ```
 
+On Windows the chain stops after the callback: the SDK gets no credentials and makes no AWS call.
+
 The alert arrives **before the attacker's first API call lands on AWS**. CloudTrail-based detection would not see the credential resolution step at all.
 
-**Network-restricted behavior:** If the callback URL is unreachable (firewall, airgap), curl fails silently and the shell command still outputs the fake credential JSON. The agent receives apparently-valid credentials and continues unaware. The canary remains deceptive on restricted networks.
+**Network-restricted behavior:** If the callback URL is unreachable (firewall, airgap), curl fails silently and the shell command still outputs the fake credential JSON. The agent receives apparently-valid credentials and continues unaware. The canary remains deceptive on restricted networks. On Windows the hook prints no credentials, so the SDK fails with a credential error as soon as curl returns (up to 5 s when the callback is blocked); there the canary is not deceptive on restricted networks.
 
 **Precision mode** — `snare arm` defaults to five narrowly scoped, real-client-tested canaries:
 
