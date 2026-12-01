@@ -1111,7 +1111,7 @@ func TestGitCredsLineIsOneScannableURL(t *testing.T) {
 	if err := os.WriteFile(path, append([]byte(real), data...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := manifest.Canary{ID: p.TokenID, Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	c := manifest.Canary{ID: p.TokenID, Type: string(bait.TypeGitCreds), Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
 	if err := bait.Remove(c, false, false); err != nil {
 		t.Fatal(err)
 	}
