@@ -111,7 +111,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `gcp` | `~/.config/gcloud/sa-*.json` | `token_uri` redirect | GCP OAuth token refresh | High |
 | `pypi-upload` | `~/.pypirc` or inert backup | named upload repository | Explicit internal-repository upload | High |
 
-On Windows, `~` is `%USERPROFILE%`, and the `gcp`, `pypi` and `terraform` canaries use their `%APPDATA%` locations instead.
+On Windows, `~` is `%USERPROFILE%`, and the `gcp` canary uses `%APPDATA%` instead.
 
 **Precision reliability** = callback is wired into SDK/OS credential plumbing and requires active attempted use of the planted fake profile, host, or context.
 
