@@ -253,7 +253,6 @@ Self-host when you need your own callback domain, full network-layer control, pr
 Standalone:
 
 ```sh
-SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
 SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
   snare serve --port 8080 --db /var/lib/snare/snare.db
 ```
@@ -262,7 +261,6 @@ Docker Compose:
 
 ```sh
 {
-  echo "SNARE_DASHBOARD_TOKEN=$(openssl rand -hex 32)"
   echo "SNARE_ENROLLMENT_TOKEN=$(openssl rand -hex 32)"
   echo "SNARE_PORT=8080"
 } > .env

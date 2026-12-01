@@ -348,23 +348,6 @@ func (d *DB) getProofEvents(tokenID, proofID string) ([]event, error) {
 	return scanEvents(rows)
 }
 
-// recentEvents returns the most recent events across all tokens (for dashboard).
-func (d *DB) recentEvents(limit int) ([]event, error) {
-	rows, err := d.db.Query(`
-		SELECT e.id, e.token_id, COALESCE(e.device_id,''), e.is_test, e.timestamp, COALESCE(e.ip,''), COALESCE(e.user_agent,''),
-		       COALESCE(e.method,''), COALESCE(e.path,''), COALESCE(e.country,''), COALESCE(e.city,''),
-		       COALESCE(e.asn,''), COALESCE(e.asn_org,''), e.created_at, e.proof_id
-		FROM events e
-		ORDER BY e.id DESC
-		LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanEvents(rows)
-}
-
 func scanEvents(rows *sql.Rows) ([]event, error) {
 	var out []event
 	for rows.Next() {
@@ -379,37 +362,6 @@ func scanEvents(rows *sql.Rows) ([]event, error) {
 		}
 		e.IsTest = isTest != 0
 		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// listDevices returns all registered devices (for dashboard).
-type deviceRow struct {
-	DeviceID   string
-	CreatedAt  string
-	TokenCount int
-}
-
-func (d *DB) listDevices() ([]deviceRow, error) {
-	rows, err := d.db.Query(`
-		SELECT d.device_id, d.created_at, COUNT(t.token_id) AS token_count
-		FROM devices d
-		LEFT JOIN tokens t ON t.device_id = d.device_id
-		GROUP BY d.device_id
-		ORDER BY d.created_at DESC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []deviceRow
-	for rows.Next() {
-		var r deviceRow
-		if err := rows.Scan(&r.DeviceID, &r.CreatedAt, &r.TokenCount); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
 	}
 	return out, rows.Err()
 }
