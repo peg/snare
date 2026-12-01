@@ -31,6 +31,7 @@ const (
 	TypePyPIUpload Type = "pypi-upload"
 	TypeAWSProc    Type = "awsproc"
 	TypeGit        Type = "git"
+	TypeGitCreds   Type = "git-credentials"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
@@ -137,6 +138,9 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		}
 		if bytes.Contains(existing, []byte(params.TokenID)) {
 			return nil, fmt.Errorf("canary %s already present in %s", params.TokenID, targetPath)
+		}
+		if len(existing) > 0 && existing[len(existing)-1] != '\n' && !strings.HasPrefix(content, "\n") {
+			return nil, fmt.Errorf("%s does not end with a newline; add one and retry", targetPath)
 		}
 	}
 
@@ -530,6 +534,8 @@ func DefaultPaths(t Type) ([]string, error) {
 		// Append a credential.helper entry to ~/.gitconfig
 		// Scoped to a fake internal git server hostname
 		return []string{filepath.Join(home, ".gitconfig")}, nil
+	case TypeGitCreds:
+		return []string{filepath.Join(home, ".git-credentials")}, nil
 	default:
 		return nil, fmt.Errorf("no default paths for type %s", t)
 	}
@@ -582,6 +588,13 @@ func CheckCallbackURL(u string) error {
 		return fmt.Errorf("callback URL %q contains characters that are unsafe in planted shell hooks", u)
 	}
 	return nil
+}
+
+// withUserinfo puts user:secret into a callback URL that CheckCallbackURL
+// accepted, so neither part needs escaping.
+func withUserinfo(u, user, secret string) string {
+	scheme, rest, _ := strings.Cut(u, "://")
+	return scheme + "://" + user + ":" + secret + "@" + rest
 }
 
 // windowsCurl is an absolute path so a curl.exe in the working directory
@@ -796,5 +809,14 @@ credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{h
 [credential "https://git.{{.ProfileName}}.io"]
 	username = {{.Account}}
 	helper = !sh -c 'curl -sf {{.CallbackURL}}/credential -o /dev/null 2>/dev/null; echo ""; exit 1'
+`)),
+
+	// GitCreds: one credential line in ~/.git-credentials, the file Git's
+	// store helper writes. Secret scanners that test URL credentials
+	// (TruffleHog's URI detector) request it, so it fires during a harvest
+	// even if nobody uses the credential. The path must stay within [\w/]:
+	// that detector cuts the URL at the first other character.
+	TypeGitCreds: template.Must(template.New("git-credentials").Funcs(template.FuncMap{"userinfo": withUserinfo}).Parse(
+		`{{userinfo .CallbackURL .Account .FakeToken}}
 `)),
 }

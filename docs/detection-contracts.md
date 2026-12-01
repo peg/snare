@@ -22,6 +22,7 @@ Proof levels:
 | `aws` | No | Real client | AWS CLI uses a named profile whose supported shared-config `endpoint_url` is the callback. |
 | `gcp` | No | Real client | google-auth explicitly loads the planted service-account JSON and refreshes through `token_uri`. |
 | `pypi-upload` | No | Template only | A publisher explicitly selects the named internal repository from the planted `.pypirc`. |
+| `git-credentials` | No | Manual probe | A URL secret scanner (TruffleHog's URI detector) or Git requests the credentialed URL in `~/.git-credentials`. The receiver answers 200 with credentials and a Basic challenge without, so the scanner reports it as verified. |
 
 The CI canary lab runs in strict mode: missing AWS CLI, OpenSSH, kubectl, Git,
 npm, or google-auth dependencies fail the job instead of silently skipping the
