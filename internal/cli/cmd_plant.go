@@ -139,7 +139,11 @@ func plantOne(bt bait.Type, label string, cfg *config.Config, m *manifest.Manife
 		}
 
 		// Step 3: write bait to disk
-		if _, err := bait.Plant(bt, params, path, false); err != nil {
+		placed, err := bait.Plant(bt, params, path, false)
+		if err == nil && placed.Ref != preview.Ref {
+			err = fmt.Errorf("history ref changed between preview and plant")
+		}
+		if err != nil {
 			_ = m.Deactivate(params.TokenID, "plant-failed")
 			fmt.Fprintf(os.Stderr, "  ✗ planting %s failed: %v\n", path, err)
 			continue

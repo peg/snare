@@ -53,7 +53,10 @@ func cmdRotatePath(args []string) {
 			continue
 		}
 		if err == nil && c.Mode == manifest.ModeRepo {
-			c.Ref, err = bait.ReplaceRepo(*c, content)
+			var ref string
+			if ref, err = bait.ReplaceRepo(*c, content); err == nil {
+				c.Ref = ref
+			}
 		} else if err == nil {
 			err = bait.Replace(*c, content)
 		}

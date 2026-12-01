@@ -46,30 +46,23 @@ func plantRepo(params Params, dir, content string, dryRun, silent bool) (*Placed
 	if dryRun && !silent {
 		fmt.Printf("[dry-run] would create Git repository %s with this file in its history:\n---\n%s---\n", dir, content)
 	}
-	// Building in a scratch folder gives the ref for the manifest before
-	// anything is written in the home directory.
-	tmp, err := os.MkdirTemp("", "repo-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	ref, err := buildRepo(filepath.Join(tmp, filepath.Base(dir)), content, params.PlantedAt, params.TokenID)
-	if err != nil {
-		return nil, err
-	}
-	placed := &PlacedFile{Path: dir, Type: TypeGitHistory, Mode: manifest.ModeRepo, TokenID: params.TokenID, Content: content, Ref: ref}
+	placed := &PlacedFile{Path: dir, Type: TypeGitHistory, Mode: manifest.ModeRepo, TokenID: params.TokenID, Content: content}
+	var err error
 	if dryRun {
-		return placed, nil
+		// A scratch build gives the ref for the manifest before anything is
+		// written in the home directory.
+		tmp, err := os.MkdirTemp("", "repo-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(tmp)
+		placed.Ref, err = buildRepo(filepath.Join(tmp, filepath.Base(dir)), content, params.PlantedAt, params.TokenID)
+		return placed, err
 	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return nil, err
 	}
-	got, err := buildRepo(dir, content, params.PlantedAt, params.TokenID)
-	if err == nil && got != ref {
-		err = errors.New("repository build is not reproducible")
-	}
-	if err != nil {
-		_ = os.RemoveAll(dir)
+	if placed.Ref, err = buildInPlace(dir, content, params.PlantedAt, params.TokenID); err != nil {
 		return nil, err
 	}
 	return placed, nil
@@ -77,18 +70,13 @@ func plantRepo(params Params, dir, content string, dryRun, silent bool) (*Placed
 
 // RestoreRepo rebuilds a deleted history canary with the same commits.
 func RestoreRepo(c manifest.Canary) error {
-	if _, err := os.Lstat(c.Path); !os.IsNotExist(err) {
-		return fmt.Errorf("%s already exists", c.Path)
-	}
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o700); err != nil {
 		return err
 	}
-	ref, err := buildRepo(c.Path, c.Content, c.PlantedAt, c.ID)
+	ref, err := buildInPlace(c.Path, c.Content, c.PlantedAt, c.ID)
 	if err == nil && ref != c.Ref {
-		err = errors.New("rebuilt repository does not match the planted one")
-	}
-	if err != nil {
 		_ = os.RemoveAll(c.Path)
+		err = errors.New("rebuilt repository does not match the planted one")
 	}
 	return err
 }
@@ -99,18 +87,42 @@ func ReplaceRepo(c manifest.Canary, content string) (string, error) {
 	if err := checkRepo(c); err != nil {
 		return "", err
 	}
-	tmp := c.Path + ".tmp"
-	ref, err := buildRepo(tmp, content, c.PlantedAt, c.ID)
-	if err == nil {
-		if err = os.RemoveAll(c.Path); err == nil {
-			err = os.Rename(tmp, c.Path)
-		}
-	}
+	tmp, err := os.MkdirTemp(filepath.Dir(c.Path), ".tmp-")
 	if err != nil {
-		_ = os.RemoveAll(tmp)
 		return "", err
 	}
-	return ref, nil
+	defer os.RemoveAll(tmp)
+	repo := filepath.Join(tmp, filepath.Base(c.Path))
+	ref, err := buildRepo(repo, content, c.PlantedAt, c.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := os.RemoveAll(c.Path); err != nil {
+		return "", err
+	}
+	return ref, os.Rename(repo, c.Path)
+}
+
+// buildInPlace builds next to dir and renames the result into place, so a
+// failure or a folder that appears meanwhile is never removed.
+func buildInPlace(dir, content string, plantedAt time.Time, seed string) (string, error) {
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return "", fmt.Errorf("%s already exists", dir)
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	repo := filepath.Join(tmp, filepath.Base(dir))
+	ref, err := buildRepo(repo, content, plantedAt, seed)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return "", fmt.Errorf("%s already exists", dir)
+	}
+	return ref, os.Rename(repo, dir)
 }
 
 // RepoState reports whether a history canary is present and untouched.
@@ -131,13 +143,29 @@ func checkRepo(c manifest.Canary) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", c.Path)
 	}
-	head, err := git(c.Path, nil, "rev-parse", "--verify", "HEAD")
-	if err != nil || head != c.Ref {
-		return fmt.Errorf("%s: repository has new commits or is not the one snare planted", c.Path)
+	if gi, err := os.Lstat(filepath.Join(c.Path, ".git")); err != nil || !gi.IsDir() {
+		return fmt.Errorf("%s: not the repository snare planted", c.Path)
 	}
-	status, err := git(c.Path, nil, "status", "--porcelain", "--untracked-files=all")
-	if err != nil || status != "" {
-		return fmt.Errorf("%s: repository has uncommitted changes", c.Path)
+	if _, err := os.Lstat(filepath.Join(c.Path, ".git", "worktrees")); !os.IsNotExist(err) {
+		return fmt.Errorf("%s: repository has linked worktrees", c.Path)
+	}
+	refs, err := git(c.Path, nil, "for-each-ref", "--format=%(refname) %(objectname)")
+	if err != nil {
+		return err
+	}
+	head, err := git(c.Path, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return err
+	}
+	if refs != "refs/heads/main "+c.Ref || head != c.Ref {
+		return fmt.Errorf("%s: repository has new commits, branches, tags or stashes", c.Path)
+	}
+	status, err := git(c.Path, nil, "status", "--porcelain", "--untracked-files=all", "--ignored")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return fmt.Errorf("%s: repository has uncommitted or ignored files", c.Path)
 	}
 	return nil
 }
@@ -175,11 +203,14 @@ func buildRepo(dir, content string, plantedAt time.Time, seed string) (string, e
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o700); err != nil {
+		return "", err
+	}
 	h := sha256.Sum256([]byte(seed))
 	pick := func(i int, s []string) string { return s[int(h[i])%len(s)] }
 	name := filepath.Base(dir)
 	author := pick(0, []string{"Dana Whitfield", "Sam Okafor", "Priya Raman", "Marcus Lindqvist", "Jordan Reyes"})
-	email := strings.ToLower(strings.Fields(author)[0]) + "@" + pick(1, []string{"corp-internal.io", "eng-internal.io", "platform-internal.io"})
+	email := strings.ToLower(strings.Fields(author)[0]) + "@" + pick(1, []string{"corp.internal", "eng.internal", "platform.internal"})
 	base := plantedAt.UTC().Truncate(time.Second).Add(-time.Duration(30+int(h[2])%40) * 24 * time.Hour)
 
 	files := map[string]string{
@@ -196,7 +227,7 @@ func buildRepo(dir, content string, plantedAt time.Time, seed string) (string, e
 		{map[string]string{".env.deploy": content}, "", "Add deploy env", 2*24*time.Hour + 5*time.Hour},
 		{map[string]string{".gitignore": ".env*\n"}, ".env.deploy", "Remove deploy env from repo", 3*24*time.Hour + 2*time.Hour},
 	}
-	if _, err := git(dir, nil, "init", "-q"); err != nil {
+	if _, err := git(dir, nil, "init", "-q", "--template="); err != nil {
 		return "", err
 	}
 	if _, err := git(dir, nil, "symbolic-ref", "HEAD", "refs/heads/main"); err != nil {
@@ -223,6 +254,11 @@ func buildRepo(dir, content string, plantedAt time.Time, seed string) (string, e
 		if _, err := git(dir, nil, "add", "-A"); err != nil {
 			return "", err
 		}
+		if _, ok := s.write["deploy.sh"]; ok {
+			if _, err := git(dir, nil, "update-index", "--chmod=+x", "deploy.sh"); err != nil {
+				return "", err
+			}
+		}
 		if _, err := git(dir, env, "commit", "-q", "--no-verify", "-m", s.msg); err != nil {
 			return "", err
 		}
@@ -230,13 +266,29 @@ func buildRepo(dir, content string, plantedAt time.Time, seed string) (string, e
 	return git(dir, nil, "rev-parse", "HEAD")
 }
 
-// git runs with system and global config ignored, so the user's hooks,
-// signing and templates cannot change or observe the build.
+// git runs against dir's own .git only, with every GIT_* variable from the
+// caller dropped and HOME pointed at an empty folder, so the user's config,
+// ignore files, templates, hooks and signing cannot change or observe it, on
+// any Git version. Command-line settings override a tampered repo config.
 func git(dir string, env []string, args ...string) (string, error) {
-	full := append([]string{"-C", dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.autocrlf=false", "-c", "core.fileMode=true"}, args...)
+	home, err := os.MkdirTemp("", "home-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(home)
+	full := append([]string{"--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir,
+		"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.fileMode=false",
+		"-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + filepath.Join(home, "hooks")}, args...)
 	cmd := exec.Command("git", full...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Dir = dir
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); !strings.HasPrefix(strings.ToUpper(k), "GIT_") &&
+			k != "HOME" && k != "XDG_CONFIG_HOME" && k != "USERPROFILE" {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "HOME="+home, "XDG_CONFIG_HOME="+home, "USERPROFILE="+home,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

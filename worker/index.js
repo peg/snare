@@ -66,6 +66,7 @@ const CANARY_TYPES = {
   azure:     { emoji: "☁️",  color: 0x0078D4, name: "Azure"      },
   git:       { emoji: "🌿", color: 0xF05033, name: "Git"         },
   "git-credentials": { emoji: "🌿", color: 0xF05033, name: "Git credentials" },
+  "git-history": { emoji: "🌿", color: 0xF05033, name: "Git history" },
   terraform: { emoji: "🏗️",  color: 0x7B42BC, name: "Terraform"  },
 };
 

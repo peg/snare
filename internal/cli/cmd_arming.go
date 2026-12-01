@@ -433,7 +433,11 @@ Naming tip:
 			}
 
 			// Write bait
-			if _, err := bait.Plant(bt, params, path, false); err != nil {
+			placed, err := bait.Plant(bt, params, path, false)
+			if err == nil && placed.Ref != preview.Ref {
+				err = fmt.Errorf("history ref changed between preview and plant")
+			}
+			if err != nil {
 				_ = m.Deactivate(params.TokenID, "plant-failed")
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s %v\n", bt, err)
 				failed++
