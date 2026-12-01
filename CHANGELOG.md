@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Added
 - `git-credentials` canary: a credentialed URL in `~/.git-credentials` that fires when a secret scanner such as TruffleHog tests it, so a credential-harvesting worm trips it without using it. Opt-in (`--all`, `--select`, `plant --type git-credentials`).
 
