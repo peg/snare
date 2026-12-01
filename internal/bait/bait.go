@@ -146,8 +146,7 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		}
 	}
 
-	// Backup existing file before appending canary content.
-	// If snare crashes mid-operation, the user can restore from the backup.
+	// Copy the existing file aside in case snare dies mid-append.
 	if fileExists && mode == manifest.ModeAppend {
 		if err := writeBackup(targetPath); err != nil {
 			return nil, fmt.Errorf("creating backup of %s: %w", targetPath, err)
@@ -178,11 +177,15 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		}
 		return nil, fmt.Errorf("opening %s: %w", targetPath, err)
 	}
-	defer f.Close()
-
-	if _, err := f.WriteString(content); err != nil {
+	_, err = f.WriteString(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return nil, fmt.Errorf("writing bait: %w", err)
 	}
+	// Kept, the copy's diff against the live file would show the canary.
+	removeBackup(targetPath)
 
 	return &PlacedFile{
 		Path:    targetPath,
