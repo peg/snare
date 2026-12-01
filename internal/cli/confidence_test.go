@@ -475,7 +475,7 @@ func TestConfidenceSmokeFlow(t *testing.T) {
 	if exitCode != 0 {
 		t.Fatalf("repair failed:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
-	if !strings.Contains(stdout, "Repair complete") {
+	if !strings.Contains(stdout, "canaries armed") {
 		t.Fatalf("repair should finish successfully, got:\n%s", stdout)
 	}
 
@@ -528,7 +528,7 @@ func TestDoctorDetectsUnregisteredWithoutLeakingSecrets(t *testing.T) {
 		t.Fatalf("doctor should fail when active token is unregistered:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
 	combined := stdout + stderr
-	if !strings.Contains(combined, "not registered") || !strings.Contains(combined, "snare repair") {
+	if !strings.Contains(combined, "not registered") || !strings.Contains(combined, "snare arm") {
 		t.Fatalf("doctor should explain unregistered drift and repair path, got:\n%s", combined)
 	}
 	if strings.Contains(combined, webhookURL) {
@@ -704,7 +704,7 @@ func TestRepairReRegistersTokenAndRunsTest(t *testing.T) {
 	if !api.HasToken(tokenID) {
 		t.Fatalf("repair should register active token %s", tokenID)
 	}
-	if !strings.Contains(stdout, "Repair complete") {
+	if !strings.Contains(stdout, "canaries armed") {
 		t.Fatalf("repair output missing completion message, got:\n%s", stdout)
 	}
 	if strings.Contains(stdout+stderr, webhookURL) {
@@ -945,8 +945,8 @@ exit 1
 	if exitCode != 0 {
 		t.Fatalf("prove --run should observe callbacks:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
-	if n := strings.Count(stdout, "callback observed"); n != 3 {
-		t.Fatalf("prove --run observed %d callbacks, want 3:\n%s", n, stdout)
+	if n := strings.Count(stdout, "callback observed"); n != 5 {
+		t.Fatalf("prove --run observed %d callbacks, want 5:\n%s", n, stdout)
 	}
 
 	logData, err := os.ReadFile(logPath)

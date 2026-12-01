@@ -1,7 +1,8 @@
 # Receiver activation
 
 The Worker receiver stores all state in D1 (`SNARE_DB`). Without that binding
-the API, health and callback routes return 503. `worker/wrangler.jsonc` deploys
+the API and health routes return 503; callbacks still get the decoy reply and
+are logged as `CALLBACK_DROPPED`. `worker/wrangler.jsonc` deploys
 the managed receiver and `worker/wrangler.d1.example.jsonc` is a closed-enrollment
 example for your own account. Both fit the Cloudflare free plan; see
 [Free plan headroom](#free-plan-headroom).
@@ -30,7 +31,9 @@ Each override may be at most ten times its default (retention at most 30 days),
 and a per-device bound may not exceed its global bound. New devices have their
 own pool so enrolling throwaway devices cannot use up the allowance of
 established ones. Devices that register no token within 30 days are deleted.
-A refused event logs `EVENT_ADMISSION_LIMITED`; alert on it in Workers Logs.
+A refused event logs `CALLBACK_DROPPED reason=event_admission_limited`; alert on
+it in Workers Logs. At the defaults a week of admitted events (8,400) fits in
+retention; overrides that raise daily events should raise `retainedEvents` too.
 
 Global totals live in a trigger-maintained `counts` table, so an admission check
 reads a few rows regardless of how many devices, tokens or events are stored.

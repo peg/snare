@@ -208,7 +208,7 @@ Flags:
 		case sum.AuthFailed > 0:
 			check("Token ownership", "fail", fmt.Sprintf("auth rejected for %d/%d token(s)", sum.AuthFailed, sum.Total))
 		case sum.Unregistered > 0:
-			check("Token ownership", "fail", fmt.Sprintf("%d/%d token(s) not registered — run `snare repair`", sum.Unregistered, sum.Total))
+			check("Token ownership", "fail", fmt.Sprintf("%d/%d token(s) not registered — run `snare arm`", sum.Unregistered, sum.Total))
 		case sum.Readable == sum.Total:
 			check("Token ownership", "ok", fmt.Sprintf("%d/%d token(s) owned by this device", sum.Readable, sum.Total))
 		default:
@@ -268,139 +268,6 @@ Flags:
 		return
 	}
 	fmt.Printf("  %d passed — confidence is high\n\n", pass)
-}
-
-func cmdRepair(args []string) {
-	if hasFlag(args, "--help") || hasFlag(args, "-h") {
-		fmt.Print(`snare repair — safely re-sync token registrations and test health
-
-Usage:
-  snare repair [--dry-run]
-  snare sync   [--dry-run]
-
-What it does:
-  - re-registers all active tokens (idempotent)
-  - verifies post-repair ownership/readability via events API
-  - fires a test callback and confirms it is readable
-
-Safety:
-  - does not modify canary files
-  - does not print webhook URLs or secrets
-`)
-		return
-	}
-
-	dryRun := hasFlag(args, "--dry-run")
-
-	cfg, err := requireConfig()
-	if err != nil {
-		fatal(err)
-	}
-
-	m, err := manifest.Load()
-	if err != nil {
-		fatal(err)
-	}
-
-	active := m.Active()
-	if len(active) == 0 {
-		fmt.Println("No active canaries. Run `snare arm` to deploy.")
-		return
-	}
-
-	fmt.Println()
-	fmt.Println("  snare repair — re-syncing registrations safely")
-	fmt.Println()
-
-	pre := make([]tokenProbeResult, 0, len(active))
-	for _, c := range active {
-		pre = append(pre, probeTokenEvents(cfg, c.ID))
-	}
-	preSum := summarizeProbes(pre)
-	fmt.Printf("  Pre-check: %d/%d readable, %d unregistered, %d auth-failed, %d unavailable\n",
-		preSum.Readable, preSum.Total, preSum.Unregistered, preSum.AuthFailed, preSum.Unavailable)
-
-	if dryRun {
-		fmt.Printf("  [dry-run] would re-register %d active token(s)\n", len(active))
-		fmt.Println("  [dry-run] would run a live test callback and confirm event readability")
-		fmt.Println()
-		return
-	}
-
-	fmt.Printf("  Re-registering %d active token(s)...\n", len(active))
-	regOK := 0
-	regFail := 0
-	reenrolled := false
-	for _, c := range active {
-		err := registerToken(cfg, c.ID, c.Type, c.Label)
-		if err != nil && !reenrolled && regOK == 0 && !anyOwned(pre) && strings.Contains(err.Error(), "unknown device") {
-			// The receiver never minted this device ID (older CLIs invented
-			// one locally when enrollment failed), so no registration can
-			// succeed with it. Enroll a fresh identity once and retry.
-			reenrolled = true
-			fmt.Printf("  Device %s is not known to the receiver; enrolling a new device identity...\n", cfg.DeviceID)
-			if rerr := cfg.Reenroll(); rerr != nil {
-				fatal(rerr)
-			}
-			fmt.Println("  ✓ device enrolled")
-			err = registerToken(cfg, c.ID, c.Type, c.Label)
-		}
-		if err != nil {
-			regFail++
-			fmt.Fprintf(os.Stderr, "    ✗ %-12s %s: %v\n", c.Type, shortTokenID(c.ID), err)
-			continue
-		}
-		regOK++
-	}
-	fmt.Printf("  Registration refresh: %d ok, %d failed\n", regOK, regFail)
-
-	post := make([]tokenProbeResult, 0, len(active))
-	for _, c := range active {
-		post = append(post, probeTokenEvents(cfg, c.ID))
-	}
-	postSum := summarizeProbes(post)
-
-	fmt.Printf("  Post-check: %d/%d readable, %d unregistered, %d auth-failed, %d unavailable\n",
-		postSum.Readable, postSum.Total, postSum.Unregistered, postSum.AuthFailed, postSum.Unavailable)
-
-	improvedReadable := postSum.Readable - preSum.Readable
-	if improvedReadable < 0 {
-		improvedReadable = 0
-	}
-	fixedUnregistered := preSum.Unregistered - postSum.Unregistered
-	if fixedUnregistered < 0 {
-		fixedUnregistered = 0
-	}
-
-	live := runWebhookTest(cfg)
-	switch {
-	case live.RegisterErr != nil:
-		fmt.Fprintf(os.Stderr, "  ✗ Test callback registration failed: %v\n", live.RegisterErr)
-	case live.FireErr != nil:
-		fmt.Fprintf(os.Stderr, "  ✗ Test callback trigger failed: %v\n", live.FireErr)
-	case live.ObserveErr != nil:
-		fmt.Fprintf(os.Stderr, "  ✗ Test callback not readable: %v\n", live.ObserveErr)
-	default:
-		fmt.Printf("  ✓ Test callback recorded at %s\n", live.ObservedAt)
-	}
-
-	fmt.Println()
-	if improvedReadable > 0 || fixedUnregistered > 0 {
-		fmt.Printf("  Drift repaired: %d token(s) regained readable ownership, %d token(s) re-registered.\n",
-			improvedReadable, fixedUnregistered)
-	} else {
-		fmt.Println("  No registration drift detected; ownership mappings were refreshed.")
-	}
-
-	if regFail > 0 || postSum.Unregistered > 0 || postSum.AuthFailed > 0 || postSum.Unavailable > 0 ||
-		live.RegisterErr != nil || live.FireErr != nil || live.ObserveErr != nil {
-		fmt.Println("  Repair incomplete. Run `snare doctor --test` for detailed diagnostics.")
-		fmt.Println()
-		os.Exit(1)
-	}
-
-	fmt.Println("  ✓ Repair complete. Registrations and callback/event path look healthy.")
-	fmt.Println()
 }
 
 func cmdProve(args []string) {
@@ -481,10 +348,10 @@ and confirms each callback reached the receiver.
 		before := probeTokenEvents(cfg, recipe.Canary.ID)
 		switch {
 		case before.AuthFailed:
-			fail(t, "auth failed — run `snare repair`")
+			fail(t, "auth failed — run `snare arm`")
 			continue
 		case before.Unregistered:
-			fail(t, "token is unregistered — run `snare repair`")
+			fail(t, "token is unregistered — run `snare arm`")
 			continue
 		case before.Unavailable:
 			fail(t, "events API unavailable — run `snare doctor`")
@@ -595,15 +462,6 @@ func probeTokenProofEvents(cfg *config.Config, tokenID, proofID string) tokenPro
 	}
 
 	return result
-}
-
-func anyOwned(probes []tokenProbeResult) bool {
-	for _, p := range probes {
-		if p.OwnedReadable {
-			return true
-		}
-	}
-	return false
 }
 
 func summarizeProbes(probes []tokenProbeResult) probeSummary {

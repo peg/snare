@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -200,6 +201,9 @@ These fire only on active credential use — near-zero false-positive risk.
 Running AI agents on this machine? Precision mode stays quiet during normal work
 unless a planted fake profile, host, cluster, repository, or package scope is actively used.
 Use --all to arm every canary type, or --select to pick interactively.
+Running it again is safe: it restores missing canaries, re-registers every
+canary with the receiver, and re-enrolls a device the receiver has forgotten.
+snare repair and snare sync are aliases.
 
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
@@ -335,6 +339,41 @@ Naming tip:
 		fmt.Println("  These stay quiet unless a planted fake target is explicitly used.")
 	}
 
+	// A receiver that does not know this device (older CLIs invented an ID
+	// when enrollment failed; the receiver drops devices that never
+	// registered a token) rejects every registration; enroll once. A device
+	// that can still read one of its tokens is known, so it is kept.
+	reenrolled := false
+	registerOrReenroll := func(id, typ, label string) error {
+		err := registerToken(cfg, id, typ, label)
+		if err != nil && !reenrolled && strings.Contains(err.Error(), "unknown device") {
+			reenrolled = true
+			for _, c := range m.Active() {
+				if probeTokenEvents(cfg, c.ID).OwnedReadable {
+					return err
+				}
+			}
+			fmt.Printf("  Device %s is not known to the receiver; enrolling a new device identity...\n", cfg.DeviceID)
+			if err := cfg.Reenroll(); err != nil {
+				return err
+			}
+			fmt.Println("  ✓ device enrolled")
+			err = registerToken(cfg, id, typ, label)
+		}
+		return err
+	}
+	// attempted keeps one run from registering a canary twice; regFailed
+	// keeps arm from suggesting a trip on a canary that cannot alert.
+	attempted, regFailed := map[string]bool{}, map[string]bool{}
+	register := func(id, typ, label string) error {
+		attempted[id] = true
+		err := registerOrReenroll(id, typ, label)
+		if err != nil {
+			regFailed[id] = true
+		}
+		return err
+	}
+
 	planted := 0
 	skipped := 0
 	failed := 0
@@ -383,11 +422,10 @@ Naming tip:
 					}
 					state = "restored"
 				}
-				if webhookChanged {
-					if err := registerToken(cfg, armed.ID, armed.Type, armed.Label); err != nil {
-						fmt.Fprintf(os.Stderr, "    ⚠  %-12s webhook update failed: %v\n", bt, err)
-						moveFailed++
-					}
+				// Re-registering is idempotent and repairs drift on the receiver.
+				if err := register(armed.ID, armed.Type, armed.Label); err != nil {
+					fmt.Fprintf(os.Stderr, "    ⚠  %-12s re-registration failed: %v\n", bt, err)
+					moveFailed++
 				}
 				fmt.Printf("    ○ %-12s %s (%s)\n", bt, armed.Path, state)
 				if state == "restored" {
@@ -441,10 +479,10 @@ Naming tip:
 			// Register with snare.sh — always, so device owns the token for events auth.
 			// registerToken uses "use-global" sentinel when no local webhook configured.
 			// A canary that cannot alert is removed, so the next run replants it.
-			if err := registerToken(cfg, params.TokenID, string(bt), label); err != nil {
+			if err := register(params.TokenID, string(bt), label); err != nil {
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s registration failed, removed: %v\n", bt, err)
 				if rmErr := bait.Remove(c, false, false); rmErr != nil {
-					fmt.Fprintf(os.Stderr, "       could not remove it: %v. Run `snare repair`.\n", rmErr)
+					fmt.Fprintf(os.Stderr, "       could not remove it: %v. Re-run `snare arm`.\n", rmErr)
 				} else {
 					_ = m.Deactivate(params.TokenID, "unregistered")
 				}
@@ -454,6 +492,23 @@ Naming tip:
 
 			fmt.Printf("    ✓ %-12s %s\n", bt, path)
 			planted++
+		}
+	}
+
+	// Every other active canary (other types, or a second one of a type from
+	// snare plant) is re-registered too, so one arm repairs the whole install.
+	if !dryRun {
+		for _, c := range m.Active() {
+			if attempted[c.ID] {
+				continue
+			}
+			if err := register(c.ID, c.Type, c.Label); err != nil {
+				fmt.Fprintf(os.Stderr, "    ⚠  %-12s re-registration failed: %v\n", c.Type, err)
+				moveFailed++
+				continue
+			}
+			fmt.Printf("    ○ %-12s %s (already armed)\n", c.Type, c.Path)
+			skipped++
 		}
 	}
 
@@ -525,6 +580,16 @@ Naming tip:
 		fmt.Println("  Canaries are now waiting for a real hit. No event is recorded until bait is used.")
 	}
 	fmt.Println()
+	var alerting []manifest.Canary
+	for _, c := range m.Active() {
+		if !regFailed[c.ID] {
+			alerting = append(alerting, c)
+		}
+	}
+	if c, ok := firstProvable(alerting); ok {
+		fmt.Println("  See one fire for real (it sends a real alert):")
+		fmt.Printf("    %s\n\n", c.Command)
+	}
 	fmt.Println("  Next:")
 	fmt.Println("    snare prove         show how to trip each canary on purpose")
 	fmt.Println("    snare doctor        check health any time; it says what to fix")
@@ -532,6 +597,21 @@ Naming tip:
 	if failed > 0 || unregistered > 0 || moveFailed > 0 || total == 0 {
 		os.Exit(1)
 	}
+}
+
+// firstProvable returns the trip command for the first canary whose client
+// is installed, so arm can end with one alert the user fires themselves.
+func firstProvable(active []manifest.Canary) (proofRecipe, bool) {
+	for _, c := range selectProofCanaries(active, "") {
+		r, err := buildPrecisionProofRecipe(c)
+		if err != nil {
+			continue
+		}
+		if _, err := exec.LookPath(r.Binary); err == nil {
+			return r, true
+		}
+	}
+	return proofRecipe{}, false
 }
 
 func restoreCanary(c manifest.Canary) error {

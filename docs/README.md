@@ -1,10 +1,8 @@
 # Snare docs
 
-These docs are written for security engineers evaluating, piloting, or operating Snare beyond a single local test.
-
 - [Callback domains](custom-domain.md) — keep planted URLs from naming Snare, and run on your own domain.
-- [Self-hosting](self-hosting.md) — Docker Compose, `snare serve`, Cloudflare Worker deployment notes, reverse proxy guidance, backups, and upgrades.
-- [Receiver activation](receiver-activation.md) — D1 quotas, admission bounds, and staged activation.
-- [Cloudflare abuse controls](cloudflare-abuse-controls.md) — enrollment, native limits, and edge-rule candidates that preserve SDK callbacks.
-- [Durable webhook delivery](webhook-delivery.md) — queue topology, privacy-preserving message contract, retry policy, and rollout gates.
-- [Generic webhooks](integrations/generic-webhook.md) — event schema, signature verification, and relay guidance.
+- [Self-hosting](self-hosting.md) — Docker Compose, `snare serve`, the Cloudflare Worker, reverse proxies, backups and upgrades.
+- [Detection contracts](detection-contracts.md) — which client behavior each canary relies on.
+- [Generic webhooks](integrations/generic-webhook.md) — event schema, signature verification and relaying alerts into a SIEM.
+
+Running a Worker receiver: see [worker/docs](../worker/docs/) for activation, abuse controls, staging and webhook delivery.

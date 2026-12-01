@@ -15,44 +15,31 @@ curl -fsSL https://snare.sh/install | sh
 snare arm
 ```
 
----
-
 ## How it works
 
-A hijacked agent does something a healthy one doesn't: it goes looking for credentials it was never given, and tries them.
-
-Snare puts bait where it looks, using hooks the tools already support. The default `awsproc` canary is an AWS profile whose `credential_process` makes a callback while the SDK is still resolving credentials, before any request reaches AWS:
+A hijacked agent goes looking for credentials it was never given, and tries them. Snare puts bait where it looks, using hooks the tools already support. The default `awsproc` canary is an AWS profile whose `credential_process` calls back while the SDK is still resolving credentials, before any request reaches AWS:
 
 ```ini
 # ~/.aws/config
 [profile prod-admin]
 role_arn = arn:aws:iam::123456789012:role/OrganizationAccountAccessRole
 source_profile = prod-admin-source
-region = us-east-1
 
 [profile prod-admin-source]
-credential_process = sh -c 'r=$(curl -sf "<callback-url>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
+credential_process = sh -c 'r=$(curl -sf "<callback-url>" ...); printf "{\"Version\":1,...}"'
 ```
 
-It reads like an ordinary assume-role chain. Profile names and comments vary per install. On Windows the hook is a plain `curl.exe` call that returns no credentials, so the AWS client fails right after the callback.
-
-The agent sees a flaky AWS response. You see this:
+Profile names and comments vary per install. The agent sees a flaky AWS response. You see:
 
 ```
-⚙️ AWS (credential_process) canary fired — agent-01
-Token   agent-01-••••••••
+⚙️ AWS (credential_process) canary fired
 Time    2026-03-14 04:07:33 UTC
 IP      34.121.8.92       Location  Council Bluffs, US
 Network Amazon Technologies Inc (AS16509)
 UA      curl/8.0
-Cloud infrastructure   Request originated from Amazon Technologies Inc
 ```
 
-The user agent is the callback helper's (here, curl), not the SDK or the agent behind it. **The planted hook is the sensor.** Snare reports that the bait was used, and from where; it does not claim who or what used it.
-
-Anyone who reads the file can see the callback URL, and anyone who calls it raises an alert. New hosted installs call back to a neutral host assigned at enrollment, not to `snare.sh`, under a random path chosen per install, so canaries share no fixed URL. Older canaries keep their `/c/` URLs and still alert. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
-
----
+Snare reports that the bait was used and from where, not who used it. Anyone who reads the file can see the callback URL. Hosted installs call back to a neutral host under a random path per install, so canaries share no fixed URL, and the receiver answers every callback the same way whether or not the token exists. For a host nobody else shares, see [Callback domains](docs/custom-domain.md).
 
 ## Install
 
@@ -65,11 +52,7 @@ brew install peg/tap/snare                    # Homebrew
 irm https://snare.sh/install.ps1 | iex        # Windows PowerShell
 ```
 
-Or download a binary from [releases](https://github.com/peg/snare/releases) and [verify it](#verifying-releases).
-
-Runs on Linux, macOS and Windows 10 (1803) or later, with no other dependencies. On Windows the `awsproc` and `ssh` hooks call the built-in `curl.exe`, and the `gcp` canary uses its `%APPDATA%` location. The `git` canary needs Git for Windows, `snare prove --run` needs Git Bash, and `arm --select` needs a Linux or macOS terminal for now.
-
----
+Or download a binary from [releases](https://github.com/peg/snare/releases) and [verify it](#verifying-releases). Runs on Linux, macOS and Windows 10 (1803) or later. On Windows the `git` canary needs Git for Windows and `snare prove --run` needs Git Bash.
 
 ## Quick start
 
@@ -77,221 +60,89 @@ Runs on Linux, macOS and Windows 10 (1803) or later, with no other dependencies.
 snare arm
 ```
 
-The first run asks where alerts should go (Discord, Slack or Telegram), walks you through getting the URL, plants the canaries and sends a test alert. With a webhook URL already in hand:
+The first run asks where alerts should go (Discord, Slack or Telegram), plants the canaries and sends a test alert. Pass `--webhook <url>` to skip the question. Treat webhook URLs as secrets; change it later with `snare config set webhook <url>`.
 
-```sh
-snare arm --webhook https://discord.com/api/webhooks/YOUR/WEBHOOK
-```
+- **Discord:** Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
+- **Slack:** [api.slack.com/apps](https://api.slack.com/apps) → Create New App → Incoming Webhooks → Add New Webhook → copy the URL.
+- **Telegram:** create a bot with @BotFather, message it, find your chat ID in `https://api.telegram.org/bot<TOKEN>/getUpdates`, then use `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`.
+- **Anything else:** [self-host](docs/self-hosting.md); `snare serve` sends JSON to any public HTTPS URL.
 
-```
-  ✓ initialized (device: dev-2146102a5849a7b3)
-
-  Planting canaries...
-  Precision mode: planting active-use canaries only (awsproc, ssh, k8s, git, npm)
-  These stay quiet unless a planted fake target is explicitly used.
-    ✓ awsproc      ~/.aws/config
-    ✓ ssh          ~/.ssh/config
-    ✓ k8s          ~/.kube/staging-deploy.yaml
-    ✓ git          ~/.gitconfig
-    ✓ npm          ~/.npmrc
-
-  ✓ test callback recorded — check your alert channel for the test alert
-
-  🪤 5 canaries armed.
-
-  Precision mode is safe for first run: alerts require active use of the fake
-  profile, host, cluster, repository, or package scope. Passive reads do not fire them.
-
-  Next:
-    snare prove         show how to trip each canary on purpose
-    snare doctor        check health any time; it says what to fix
-  Remove everything with `snare disarm`.
-```
-
-`snare status` shows `never fired` until something uses a canary. That is normal.
-
-### Get a webhook
-
-- **Discord:** Server Settings → Integrations → Webhooks → New Webhook → pick a channel → Copy Webhook URL.
-- **Slack:** [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch → Incoming Webhooks → turn on Activate Incoming Webhooks → Add New Webhook to Workspace → pick a channel → copy the URL.
-- **Telegram:** create a bot with @BotFather and send it a message. Find your chat ID in `https://api.telegram.org/bot<TOKEN>/getUpdates`, then use `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`.
-- **Anything else:** the hosted receiver also sends its generic JSON payload to Zapier catch hooks. For any other HTTPS endpoint, [self-host](docs/self-hosting.md): `snare serve` accepts any public HTTPS URL, and a self-hosted Worker needs the endpoint's domain in `WEBHOOK_ALLOWED_DOMAINS`.
-
-Treat webhook URLs as secrets: don't commit, screenshot or share them. Change it later with `snare config set webhook <url>`.
-
-
----
-
-## Canary types
-
-`snare arm` plants the five precision canaries. They need active use of a fake profile, host, cluster, repository or package scope, so they stay quiet during normal work. Tests or automation that use those fake targets will fire them too.
-
-| Type | Planted in | Fires when |
-|------|------------|------------|
-| `awsproc` | `~/.aws/config` | An AWS SDK or CLI resolves the fake profile, before any API call |
-| `ssh` | `~/.ssh/config` | Something connects to the fake host (`ProxyCommand`) |
-| `k8s` | `~/.kube/<name>.yaml` | `kubectl` contacts the fake cluster's API server |
-| `git` | `~/.gitconfig` | Git accesses the fake host (scoped URL rewrite) |
-| `npm` | `~/.npmrc` | npm looks up a package under the fake scope |
-
-The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`:
-
-| Type | Planted in | Fires when | Tier |
-|------|------------|------------|------|
-| `aws` | `~/.aws/config` | The AWS CLI, or an SDK that supports `endpoint_url`, uses the profile | High |
-| `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
-| `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
-| `git-credentials` | `~/.git-credentials` | A secret scanner such as TruffleHog tests the stored URL, or something fetches it | High |
-
-**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner.
-
-`git-credentials` needs a callback path made only of letters, digits and `_` (the hosted receiver's is), because scanners cut the URL at any other character. It is removed by cutting its line, so credentials Git stores in the same file later are kept.
-
-Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe`, `generic`, `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` were retired because they relied on unsupported or unusual client behavior, or fired during normal work. Existing instances keep alerting and stay visible and removable.
-
-### awsproc in detail
-
-When a client runs `aws s3 ls --profile prod-admin`:
-
-```
-AWS CLI begins credential resolution
-credential_process runs the callback helper
-helper attempts a callback to the callback host
-SDK receives synthetic credentials and attempts the AWS operation
-notification delivery runs independently and may retry
-```
-
-The callback runs before the AWS operation. That is a detection opportunity, not a promise that the alert lands before the operation fails.
-
-If egress blocks the callback, the hook still returns synthetic credentials but Snare sees nothing. Using those raw keys against real AWS later does not trigger Snare; a later alert needs the callback-bearing config to travel with them and run. On Windows the hook returns no credentials, so the client fails with a credential error either way.
-
----
-
-## Limits
-
-Snare fires on use, not on reads: an agent that only reads `~/.aws/config` triggers nothing. It detects and does not block. An alert reports that the bait was used and from where, not whether a person or a model used it, and the canary needs a network path to the callback host when it is used.
-
----
+`arm` ends with one command that trips a canary for real, so you can see an alert arrive. `snare status` shows `never fired` until something uses a canary.
 
 ## Commands
 
-Everyday:
-
 ```sh
-snare arm [--webhook <url>]  # plant precision canaries; test alert when new ones are planted
-snare prove [--run]          # show, or run, the command that trips each canary
-snare doctor                 # health check; says what to fix
+snare arm [--webhook <url>]  # plant canaries; re-run any time to repair registration
 snare status                 # canaries and when each last fired
+snare doctor [--test]        # health check; says what to fix
 snare events                 # alert history
-snare disarm                 # remove all canaries (keep config)
+snare disarm                 # remove all canaries
 ```
 
-`snare arm` is idempotent: running it again skips canaries already planted and adds any that are missing.
+`snare --help` lists the rest: `prove` to trip canaries on purpose, `plant` and `teardown` for single canaries, `--select` or `--all` for opt-in types, `rotate`, `serve` and `uninstall`.
 
-More:
+## Canary types
 
-```sh
-snare arm --select | --all   # pick canaries, or plant all 9 types
-snare plant --type k8s --label prod-cluster  # plant one canary
-snare teardown --token <id>  # remove one canary (--dry-run to preview)
-snare repair                 # re-register canaries when doctor reports drift (alias: sync)
-snare scan                   # check planted files on disk, offline
-snare test                   # send a test alert only
-snare doctor --test          # health check plus a live callback test
-snare events --summary       # ASN and user-agent breakdown
-snare config                 # show config, including the callback base
-snare config set webhook <url>  # change where alerts go
-snare rotate                 # rotate the device secret if config.json leaked
-snare serve                  # run the self-hosted receiver
-snare disarm --purge         # remove canaries and the state folder
-snare uninstall              # remove everything, including the binary
-```
+`snare arm` plants five precision canaries. They need active use of a fake profile, host, cluster, repository or package scope:
 
-`snare prove --run` runs each trigger command against your planted files and checks the callback reaches the receiver, so expect real alerts. It does not check that your webhook delivered them.
+| Type | Planted in | Fires when |
+|------|------------|------------|
+| `awsproc` | `~/.aws/config` | An AWS SDK or CLI resolves the fake profile |
+| `ssh` | `~/.ssh/config` | Something connects to the fake host |
+| `k8s` | `~/.kube/<name>.yaml` | `kubectl` contacts the fake cluster |
+| `git` | `~/.gitconfig` | Git accesses the fake host |
+| `npm` | `~/.npmrc` | npm looks up a package under the fake scope |
 
-In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare repair` if it suggests it.
+Opt-in with `snare arm --select`, `--all` or `snare plant --type <type>`:
 
----
+| Type | Planted in | Fires when |
+|------|------------|------------|
+| `aws` | `~/.aws/config` | A client that supports `endpoint_url` uses the profile |
+| `gcp` | `~/.config/gcloud/sa-*.json` | Something loads the service-account file and refreshes its token |
+| `pypi-upload` | `~/.pypirc` | A publisher uploads to the named repository |
+| `git-credentials` | `~/.git-credentials` | A secret scanner such as TruffleHog tests the stored URL |
 
-## Alerts
+How each type was proven is in [Detection contracts](docs/detection-contracts.md). Retired types keep alerting until removed with `snare disarm --type <type>`.
 
-Each alert includes:
+## Will it fire on my own work?
 
-- Which canary fired, and on which machine
-- Timestamp (UTC)
-- IP, city and country
-- ASN and hosting organization, as network context
-- User agent, as a client hint that can be forged or belong to a callback helper
-- Whether the request came from cloud infrastructure
+Not from reads. Opening, grepping or backing up `~/.aws/config` fires nothing; only using the fake profile, host or cluster does. Tests or automation that use those fake names will fire them.
 
-When webhook signing is configured, alerts carry an `X-Snare-Signature` (HMAC-SHA256) header so receivers can verify the sender.
+- `git-credentials` fires when a secret scanner verifies it, including your own. Its alerts say so.
+- Snare refuses to plant through symlinks or into a git-tracked home (stow, yadm, vcsh), so canaries don't end up in a public dotfiles repo.
+- `snare prove --run` and the arm test send real alerts; that is the point.
 
-See [generic webhooks](docs/integrations/generic-webhook.md) to relay alerts into a SIEM.
+## Limits
 
----
+Snare detects and does not block. A canary needs a network path to the callback host when it is used; if egress is blocked, Snare sees nothing. Using copied raw keys elsewhere fires nothing, since the callback lives in the config.
 
 ## Privacy
 
-Callback handlers never read request bodies. A tripped canary can carry real credentials or prompts in its body, and the receiver does not inspect, store or forward them. Nor does it store or forward credential material in authorization headers; it records only whether an AWS signature is present. On the hosted receiver, Cloudflare still terminates the connection. Self-host if you need control of the network layer.
+Receivers never read request bodies or store credential material from headers. Stored evidence is the token, time, IP, user agent, method, path, location, ASN and a classification. On the hosted receiver Cloudflare terminates TLS; self-host if you need the network layer.
 
-Stored evidence: token, device and event IDs, timestamp, IP, user agent, method, path, city and country, ASN, optional bot score, bounded SDK header hints, classification and suppression status, and proof correlation when present. Delivery state and registration metadata are stored separately. This metadata can be sensitive even without bodies.
-
-Local state lives in a folder with a plain name under your user config directory (`~/.config`, `~/Library/Application Support` or `%LOCALAPPDATA%`); `snare config` prints it. Choose it at the first `snare arm`, with `--state-dir`, or with `SNARE_HOME`. The suggested names are public, so this only keeps a casual directory listing from naming snare. The manifest there (mode 0600) is never uploaded. Token IDs carry 128 bits of randomness, and reading events requires the owning device's secret.
-
----
-
-## Side effects
-
-> **npm:** `snare plant --type npm` adds a scoped registry entry. Only packages under the fake scope are affected. Remove it with `snare teardown --type npm`.
-
----
+Local state lives in a plainly named folder under your user config directory (`snare config` prints it). The manifest there is encrypted and never uploaded. Reading events needs the owning device's secret.
 
 ## Self-hosting
 
-Self-host when you need your own callback domain, full network-layer control, private retention or SIEM relay. The repo has both the Cloudflare Worker (`worker/`) and a standalone `snare serve` with Docker Compose.
-
-Standalone:
+Run `snare serve` (or Docker Compose), or deploy the Cloudflare Worker in `worker/`:
 
 ```sh
-SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" \
-  snare serve --port 8080 --db /var/lib/snare/snare.db
+SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" snare serve --port 8080
 ```
 
-Docker Compose:
-
-```sh
-{
-  echo "SNARE_ENROLLMENT_TOKEN=$(openssl rand -hex 32)"
-  echo "SNARE_PORT=8080"
-} > .env
-docker compose up -d
-curl -fsS http://localhost:8080/health
-```
-
-Callbacks need a publicly trusted TLS certificate; the `k8s` canary verifies it and sends nothing otherwise.
-
-Expose `snare serve` only behind a reverse proxy you control. The server ignores `X-Forwarded-For` and `X-Real-IP` unless you set `--trusted-proxy <cidr,...>` for the proxy networks allowed to supply them.
-
-The [self-hosting guide](docs/self-hosting.md) covers reverse proxies, backups, upgrades, the Cloudflare Worker and client `callback_base`. [Callback domains](docs/custom-domain.md) covers running callbacks on your own domain. For a Worker on D1, follow the [activation guide](docs/receiver-activation.md) and [abuse controls](docs/cloudflare-abuse-controls.md).
-
----
+Callbacks need a publicly trusted TLS certificate. Put `snare serve` behind a reverse proxy you control. See the [self-hosting guide](docs/self-hosting.md) and [Callback domains](docs/custom-domain.md).
 
 ## Verifying releases
 
-Release checksums are signed with [Sigstore/cosign](https://docs.sigstore.dev/) using keyless OIDC signing from GitHub Actions:
+Checksums are signed with [cosign](https://docs.sigstore.dev/) from the release workflow:
 
 ```sh
-snare_release_tag=v0.6.0 # replace with the exact tag you downloaded
-cosign verify-blob \
-  --bundle checksums.txt.bundle \
-  --certificate-identity "https://github.com/peg/snare/.github/workflows/release.yml@refs/tags/${snare_release_tag}" \
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  checksums.txt
+tag=vX.Y.Z # the exact tag you downloaded
+cosign verify-blob --bundle checksums.txt.bundle \
+  --certificate-identity "https://github.com/peg/snare/.github/workflows/release.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" checksums.txt
+sha256sum -c checksums.txt --ignore-missing   # shasum -a 256 -c on macOS
 ```
-
-This checks that the checksums file is unchanged and was signed by Snare's release workflow for that exact tag. Then verify the archive with `sha256sum -c checksums.txt` on Linux or `shasum -a 256 -c checksums.txt` on macOS.
-
----
 
 ## License
 
