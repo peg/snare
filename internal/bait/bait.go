@@ -376,7 +376,7 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 		err = writeAtomic(path, newContent, origMode)
 	}
 	if err != nil {
-		return fmt.Errorf("replacing %s: %w", c.Path, err)
+		return fmt.Errorf("removing canary from %s: %w", c.Path, err)
 	}
 
 	// Clean up the .bak file now that the canary content has been safely removed.
