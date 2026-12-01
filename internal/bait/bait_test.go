@@ -1129,43 +1129,67 @@ func TestReplace(t *testing.T) {
 	}
 }
 
-// TruffleHog's URI detector pattern (pkg/detectors/uri). The planted line must
-// match it whole, or the scanner requests a truncated path and nothing fires.
-var uriDetector = regexp.MustCompile(`\bhttps?:\/\/[\w!#$%&()*+,\-./;<=>?@[\\\]^_{|}~]{0,50}:([\w!#$%&()*+,\-./:;<=>?[\\\]^_{|}~]{3,50})@[a-zA-Z0-9.-]+(?:\.[a-zA-Z]{2,})?(?::\d{1,5})?[\w/]+\b`)
+// URL scanners end a credentialed URL's path at the first character outside
+// [\w/], so the planted line must be one URL with only those in its path.
+var scannerURL = regexp.MustCompile(`^https://[a-z-]+:[0-9a-f]{40}@[a-z.]+(/\w+)+$`)
 
-func TestGitCredsLineMatchesURIScanner(t *testing.T) {
+func TestGitCredsLineIsOneScannableURL(t *testing.T) {
 	p := bait.Params{
 		TokenID:     "0123456789abcdef0123456789abcdef",
 		CallbackURL: "https://edge.example.net/k7f2q9xw/0123456789abcdef0123456789abcdef",
 		FakeToken:   "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83",
 		Decor:       bait.NewDecor(bait.TypeGitCreds, ""),
 	}
-	placed, err := bait.Plant(bait.TypeGitCreds, p, filepath.Join(t.TempDir(), ".git-credentials"), true, true)
+	path := filepath.Join(t.TempDir(), ".git-credentials")
+	placed, err := bait.Plant(bait.TypeGitCreds, p, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := strings.TrimSuffix(placed.Content, "\n")
-	want := "https://" + p.Account + ":" + p.FakeToken + "@edge.example.net/k7f2q9xw/" + p.TokenID
-	if line != want || strings.Contains(line, "\n") {
-		t.Fatalf("line = %q, want %q", line, want)
+	line := strings.TrimSpace(placed.Content)
+	if line != "https://"+p.Account+":"+p.FakeToken+"@edge.example.net/k7f2q9xw/"+p.TokenID || !scannerURL.MatchString(line) {
+		t.Fatalf("line = %q", line)
 	}
-	if got := uriDetector.FindString(placed.Content); got != line {
-		t.Fatalf("scanner match = %q, want the whole line", got)
+	// Planted into a new file, it is still removed by cutting its line, so
+	// real credentials Git's store helper adds later survive teardown.
+	if placed.Mode != manifest.ModeAppend {
+		t.Fatalf("mode = %s, want append", placed.Mode)
+	}
+	real := "https://me:hunter2@git.example.com\n"
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append([]byte(real), data...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := manifest.Canary{ID: p.TokenID, Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != real {
+		t.Fatalf("after teardown = %q, want the real line kept", data)
+	}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.Remove(c, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("file snare created was left behind empty")
 	}
 }
 
-func TestPlantRefusesAppendWithoutTrailingNewline(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".git-credentials")
-	if err := os.WriteFile(path, []byte("https://u:p@git.example.com"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	p := bait.Params{TokenID: "0123456789abcdef0123456789abcdef", CallbackURL: "https://edge.example.net/k7f2q9xw/0123456789abcdef0123456789abcdef",
+func TestScannerTrapsRefuseCutPaths(t *testing.T) {
+	p := bait.Params{TokenID: "0123456789abcdef0123456789abcdef", CallbackURL: "https://edge.example.net/snare-cb/0123456789abcdef0123456789abcdef",
 		FakeToken: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", Decor: bait.NewDecor(bait.TypeGitCreds, "")}
-	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err == nil || !strings.Contains(err.Error(), "newline") {
-		t.Fatalf("Plant error = %v, want refusal", err)
-	}
-	data, _ := os.ReadFile(path)
-	if string(data) != "https://u:p@git.example.com" {
-		t.Fatalf("file changed: %q", data)
+	if _, err := bait.Plant(bait.TypeGitCreds, p, filepath.Join(t.TempDir(), ".git-credentials"), true, true); err == nil {
+		t.Fatal("planted a URL a scanner would cut at the hyphen")
 	}
 }

@@ -76,25 +76,7 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	isTest := strings.HasPrefix(token, "snare-test-")
 
-	if needsBasicChallenge(r) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="Restricted"`)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store, max-age=0")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte("401 Unauthorized\n"))
-		s.runAsync(func() { s.processAlert(token, ip, ua, method, path, now, isTest) })
-		return
-	}
-	if status, ctype, reqID, body := decoy(r, path); body != "" {
-		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Cache-Control", "no-store, max-age=0")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if reqID != "" {
-			w.Header().Set("X-Amzn-Requestid", reqID)
-		}
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+	if writeDecoy(w, r, path) {
 		s.runAsync(func() { s.processAlert(token, ip, ua, method, path, now, isTest) })
 		return
 	}
@@ -113,17 +95,8 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// needsBasicChallenge mirrors the Worker: URL scanners (TruffleHog) and Git
-// first fetch a credentialed URL without credentials, and report it as live
-// only when that is challenged and the credentialed fetch succeeds.
-func needsBasicChallenge(r *http.Request) bool {
-	_, _, rest := splitCallbackPath(r.URL.Path)
-	return r.Method == http.MethodGet && (rest == "" || rest == "/") &&
-		basicProbe.MatchString(r.Header.Get("User-Agent")) && r.Header.Get("Authorization") == ""
-}
-
 var (
-	basicProbe = regexp.MustCompile(`(?i)^(?:TruffleHog|git/)`)
+	basicProbe = regexp.MustCompile(`(?i)^TruffleHog\b`)
 	k8sPath    = regexp.MustCompile(`^/[^/]+/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
 	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
 	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)
@@ -142,23 +115,41 @@ const awsDeniedXML = `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-0
 </ErrorResponse>
 `
 
-// decoy mirrors the Worker: clients that parse a reply get the error their
-// real server would send, chosen from the request alone.
-func decoy(r *http.Request, path string) (status int, ctype, reqID, body string) {
+// writeDecoy mirrors the Worker: clients that parse a reply get the error
+// their real server would send, chosen from the request alone. It reports
+// false when the default pixel should be sent instead.
+func writeDecoy(w http.ResponseWriter, r *http.Request, path string) bool {
 	ua := r.Header.Get("User-Agent")
+	h := w.Header()
+	var status int
+	var ctype, body string
+	_, _, rest := splitCallbackPath(path)
 	switch {
 	case k8sPath.MatchString(path) || kubeClient.MatchString(ua):
-		return http.StatusUnauthorized, "application/json", "", `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
+		status, ctype, body = http.StatusUnauthorized, "application/json", `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
 	case npmClient.MatchString(ua):
-		return http.StatusUnauthorized, "application/json", "", `{"error":"Unauthorized"}`
+		status, ctype, body = http.StatusUnauthorized, "application/json", `{"error":"Unauthorized"}`
 	case awsClient.MatchString(ua) || strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 "):
 		id := newUUID()
+		h.Set("X-Amzn-Requestid", id)
+		status, ctype, body = http.StatusForbidden, "text/xml", fmt.Sprintf(awsDeniedXML, id)
 		if r.Header.Get("X-Amz-Target") != "" {
-			return http.StatusBadRequest, "application/x-amz-json-1.1", id, `{"__type":"UnrecognizedClientException","message":"The security token included in the request is invalid."}`
+			status, ctype, body = http.StatusBadRequest, "application/x-amz-json-1.1", `{"__type":"UnrecognizedClientException","message":"The security token included in the request is invalid."}`
 		}
-		return http.StatusForbidden, "text/xml", id, fmt.Sprintf(awsDeniedXML, id)
+	// TruffleHog tests a credentialed URL with and without its credentials
+	// and reports it live when only the uncredentialed fetch is challenged.
+	case r.Method == http.MethodGet && (rest == "" || rest == "/") && basicProbe.MatchString(ua) && r.Header.Get("Authorization") == "":
+		h.Set("WWW-Authenticate", `Basic realm="Restricted"`)
+		status, ctype, body = http.StatusUnauthorized, "text/plain; charset=utf-8", "401 Unauthorized\n"
+	default:
+		return false
 	}
-	return 0, "", "", ""
+	h.Set("Content-Type", ctype)
+	h.Set("Cache-Control", "no-store, max-age=0")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+	return true
 }
 
 func newUUID() string {

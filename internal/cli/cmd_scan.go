@@ -42,7 +42,7 @@ type OrphanResult struct {
 // canaryURLPattern matches planted callback URLs: a host, a path segment, and
 // a token. Only /c/ URLs or URLs on this install's callback host count, so
 // ordinary hex-bearing URLs (avatars, commits) are not reported.
-var canaryURLPattern = regexp.MustCompile(`https?://([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9]{1,64})/(?:[a-z0-9-]+-)?[0-9a-f]{32}\b(?:/[A-Za-z0-9._~/-]*)?`)
+var canaryURLPattern = regexp.MustCompile(`https?://(?:[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+@)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(?:/[A-Za-z0-9._~-]+)*/([A-Za-z0-9]{1,64})/(?:[a-z0-9-]+-)?[0-9a-f]{32}\b(?:/[A-Za-z0-9._~/-]*)?`)
 
 func findCanaryURL(content string, hosts map[string]bool) string {
 	for _, m := range canaryURLPattern.FindAllStringSubmatch(content, -1) {

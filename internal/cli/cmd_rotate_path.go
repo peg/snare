@@ -122,7 +122,7 @@ func nextCallbackBase(cfg *config.Config, requested string) (string, error) {
 }
 
 var (
-	plantedBasePattern = regexp.MustCompile(`https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*`)
+	plantedBasePattern = regexp.MustCompile(`(https?://)(?:[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+@)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*)`)
 	errSamePath        = fmt.Errorf("already on this path")
 )
 
@@ -132,9 +132,10 @@ var (
 func repathContent(content, id, newBase string) (string, error) {
 	suffix := "/" + id
 	var oldBase string
-	for _, m := range plantedBasePattern.FindAllString(content, -1) {
-		if i := strings.Index(m, suffix); i > 0 && (len(m) == i+len(suffix) || m[i+len(suffix)] == '/') {
-			oldBase = m[:i]
+	// Userinfo (git-credentials) is left out of the base and kept in place.
+	for _, m := range plantedBasePattern.FindAllStringSubmatch(content, -1) {
+		if i := strings.Index(m[2], suffix); i > 0 && (len(m[2]) == i+len(suffix) || m[2][i+len(suffix)] == '/') {
+			oldBase = m[1] + m[2][:i]
 			break
 		}
 	}

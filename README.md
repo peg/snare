@@ -147,6 +147,8 @@ The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <
 
 **High** canaries fire on active use by anyone: a person, a compromised agent or a scanner.
 
+`git-credentials` needs a callback path made only of letters, digits and `_` (the hosted receiver's is), because scanners cut the URL at any other character. It is removed by cutting its line, so credentials Git stores in the same file later are kept.
+
 `git-history` needs Git. It builds a three-commit repository with no remote; teardown deletes it only while it is exactly as planted, so commit nothing to it.
 
 Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe`, `generic`, `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` were retired because they relied on unsupported or unusual client behavior, or fired during normal work. Existing instances keep alerting and stay visible and removable.
