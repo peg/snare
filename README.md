@@ -67,7 +67,7 @@ irm https://snare.sh/install.ps1 | iex        # Windows PowerShell
 
 Or download a binary from [releases](https://github.com/peg/snare/releases) and [verify it](#verifying-releases).
 
-Runs on Linux, macOS and Windows 10 (1803) or later, with no other dependencies. On Windows the `awsproc` and `ssh` hooks call the built-in `curl.exe`, and the `terraform`, `pypi` and `gcp` canaries use their `%APPDATA%` locations. The `git` canary needs Git for Windows, `snare prove --run` needs Git Bash, and `arm --select` needs a Linux or macOS terminal for now.
+Runs on Linux, macOS and Windows 10 (1803) or later, with no other dependencies. On Windows the `awsproc` and `ssh` hooks call the built-in `curl.exe`, and the `gcp` canary uses its `%APPDATA%` location. The `git` canary needs Git for Windows, `snare prove --run` needs Git Bash, and `arm --select` needs a Linux or macOS terminal for now.
 
 ---
 
@@ -135,23 +135,17 @@ Evaluating Snare for a team or lab? Start with the [enterprise evaluation guide]
 | `git` | `~/.gitconfig` | Git accesses the fake host (scoped URL rewrite) |
 | `npm` | `~/.npmrc` | npm looks up a package under the fake scope |
 
-The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`. Deprecated types still plant when named, print a warning, and are left out of `--all`:
+The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <type>`:
 
 | Type | Planted in | Fires when | Tier |
 |------|------------|------------|------|
 | `aws` | `~/.aws/config` | The AWS CLI, or an SDK that supports `endpoint_url`, uses the profile | High |
 | `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
 | `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
-| `pypi` (deprecated) | `~/.config/pip/pip.conf` | pip queries the extra index; **this includes your own installs** | High-noisy |
-| `mcp` | `~/.cursor/mcp.json.bak` or a similar inert backup | Only if a client is pointed at the backup and connects to its fake server | Medium |
-| `terraform` (deprecated) | `~/.terraformrc` | `terraform init` resolves a provider under the fake namespace | Medium |
-| `openai` (deprecated) | `~/.env.bak` | Only if a process loads the file and honors `OPENAI_BASE_URL` | Low |
-| `anthropic` (deprecated) | `~/.env.local.bak` | Only if a process loads the file and honors `ANTHROPIC_BASE_URL` | Low |
-| `huggingface` (deprecated) | `~/.env.hf.bak` | Only if a process loads the file and honors `HF_INFERENCE_ENDPOINT` | Low |
 
-**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner. **High-noisy** canaries also fire during normal development; use them only for aggressive monitoring. **Medium** canaries depend on the client: someone who copies the fake key and calls the real API directly will not trip them. **Low** canaries are inert backups that fire only if something loads them explicitly.
+**High** canaries fire on active use by anyone: a person, a compromised agent or a scanner.
 
-Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe` and `generic` were retired because they relied on unsupported client behavior; existing instances stay visible and removable.
+Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe`, `generic`, `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` were retired because they relied on unsupported or unusual client behavior, or fired during normal work. Existing instances keep alerting and stay visible and removable.
 
 ### awsproc in detail
 
@@ -168,18 +162,6 @@ notification delivery runs independently and may retry
 The callback runs before the AWS operation. That is a detection opportunity, not a promise that the alert lands before the operation fails.
 
 If egress blocks the callback, the hook still returns synthetic credentials but Snare sees nothing. Using those raw keys against real AWS later does not trigger Snare; a later alert needs the callback-bearing config to travel with them and run.
-
-### mcp
-
-Plants a fake MCP server config in a discoverable location that no client loads automatically. Its HTTP transport URL is the callback host. Your active MCP client configs are not touched.
-
-To prove it without wiring it into a real client:
-
-```sh
-snare prove --pack mcp --run --report
-```
-
-This checks the planted snippet, sends a Streamable HTTP `initialize` probe to a copy of its fake server URL on a unique proof path, and waits for that exact callback through the events API.
 
 ---
 
@@ -207,14 +189,13 @@ snare disarm                 # remove all canaries (keep config)
 More:
 
 ```sh
-snare arm --select | --all   # pick canaries, or plant all 9 non-deprecated types
+snare arm --select | --all   # pick canaries, or plant all 8 types
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)
 snare scan                   # check planted files on disk, offline
 snare test                   # send a test alert only
 snare doctor --test          # health check plus a live callback test
-snare prove --pack mcp|all   # include MCP canaries in the proof
 snare prove --format json --redact --output proof.json  # share-safe proof report
 snare events --summary       # ASN and user-agent breakdown
 snare config                 # show config, including the callback base
@@ -260,8 +241,6 @@ Local state lives in a folder with a plain name under your user config directory
 ---
 
 ## Side effects
-
-> **PyPI:** `snare plant --type pypi` adds an `extra-index-url` to your pip config. Every `pip install` then queries the callback host as an extra index, so package names appear in request metadata when it fires. Remove it with `snare teardown --type pypi`.
 
 > **npm:** `snare plant --type npm` adds a scoped registry entry. Only packages under the fake scope are affected. Remove it with `snare teardown --type npm`.
 

@@ -46,7 +46,7 @@ func testParams(t *testing.T, bt bait.Type) bait.Params {
 	case bait.TypeSSH:
 		// SSH template only needs ProfileName and CallbackURL
 	case bait.TypeK8s:
-		p.FakeToken, e = token.NewGitHubToken()
+		p.FakeToken, e = token.NewK8sToken()
 	case bait.TypeGit:
 		// Git template only needs ProfileName and CallbackURL
 	case bait.TypePyPIUpload:
@@ -62,7 +62,7 @@ func testParams(t *testing.T, bt bait.Type) bait.Params {
 func TestPlantNewFile(t *testing.T) {
 	dir := t.TempDir()
 
-	for _, bt := range []bait.Type{bait.TypeGCP, bait.TypeOpenAI} {
+	for _, bt := range []bait.Type{bait.TypeGCP, bait.TypePyPIUpload} {
 		t.Run(string(bt), func(t *testing.T) {
 			path := filepath.Join(dir, string(bt)+"-creds.json")
 			params := testParams(t, bt)
@@ -632,22 +632,6 @@ func TestAWSKeyFormat(t *testing.T) {
 	}
 }
 
-// TestGitHubTokenFormat verifies generated GitHub PATs have the correct format.
-func TestGitHubTokenFormat(t *testing.T) {
-	for i := 0; i < 10; i++ {
-		tok, err := token.NewGitHubToken()
-		if err != nil {
-			t.Fatalf("NewGitHubToken: %v", err)
-		}
-		if !strings.HasPrefix(tok, "ghp_") {
-			t.Errorf("GitHub token missing ghp_ prefix: %s", tok)
-		}
-		if len(tok) != 40 {
-			t.Errorf("GitHub token length: want 40, got %d", len(tok))
-		}
-	}
-}
-
 // TestAWSProcTemplate verifies the awsproc canary template generates correct content.
 func TestAWSProcTemplate(t *testing.T) {
 	dir := t.TempDir()
@@ -862,12 +846,6 @@ func TestTokenURLFormat(t *testing.T) {
 		bait.TypeAWS,
 		bait.TypeGCP,
 		bait.TypePyPIUpload,
-		bait.TypePyPI,
-		bait.TypeOpenAI,
-		bait.TypeAnthropic,
-		bait.TypeMCP,
-		bait.TypeHuggingFace,
-		bait.TypeTerraform,
 	}
 
 	for _, bt := range types {
@@ -896,7 +874,8 @@ func TestTokenURLFormat(t *testing.T) {
 }
 
 func TestRetiredTypesHaveNoPlantTemplate(t *testing.T) {
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
+	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric,
+		bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform, bait.TypeMCP} {
 		_, err := bait.Plant(bt, testParams(t, bt), filepath.Join(t.TempDir(), "retired"), true, true)
 		if err == nil || !strings.Contains(err.Error(), "unknown bait type") {
 			t.Errorf("Plant(%s) error = %v, want unknown bait type", bt, err)
@@ -906,7 +885,7 @@ func TestRetiredTypesHaveNoPlantTemplate(t *testing.T) {
 
 // TestPlantRemoveRoundTrip is a full integration test for each canary type.
 func TestPlantRemoveRoundTrip(t *testing.T) {
-	types := []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeOpenAI}
+	types := []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypePyPIUpload}
 
 	for _, bt := range types {
 		t.Run(string(bt), func(t *testing.T) {
@@ -1085,39 +1064,17 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 	}
 }
 
-// Dotenv loaders such as python-dotenv walk up to ~/.env; a planted base URL
-// there would receive a project's real API key.
-func TestDotenvCanariesAvoidAutoLoadedNames(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	loaded := map[string]bool{".env": true, ".env.local": true, ".env.production": true,
-		".env.production.local": true, ".env.development": true, ".env.hf": true}
-	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace} {
-		paths, err := bait.DefaultPaths(bt)
-		if err != nil {
-			t.Fatalf("%s: %v", bt, err)
-		}
-		for _, p := range paths {
-			if loaded[filepath.Base(p)] || !strings.HasSuffix(p, ".bak") {
-				t.Errorf("%s planted at auto-loaded path %s", bt, p)
-			}
-		}
-	}
-}
-
 func TestRemoveDotenvCanaryAtLegacyPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(home, ".env")
-	params := testParams(t, bait.TypeOpenAI)
-	placed, err := bait.Plant(bait.TypeOpenAI, params, path, false)
-	if err != nil {
-		t.Fatalf("Plant: %v", err)
+	content := "OPENAI_API_KEY=sk-proj-x\nOPENAI_BASE_URL=https://snare.sh/c/legacy-0123/v1\n"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
 	}
-	c := manifest.Canary{ID: params.TokenID, Path: placed.Path, Mode: placed.Mode,
-		Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+	c := manifest.Canary{ID: "legacy-0123", Path: path, Mode: manifest.ModeNewFile,
+		Content: content, ContentHash: manifest.HashContent(content)}
 	if err := bait.Remove(c, false, false); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}

@@ -146,6 +146,11 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		filepath.Join(home, ".env.local"),
 		filepath.Join(home, ".env.production"),
 		filepath.Join(home, ".env.hf"),
+		filepath.Join(home, ".terraformrc"),
+		filepath.Join(home, ".cursor", "mcp.json.bak"),
+		filepath.Join(home, ".claude", "mcp.json.bak"),
+		filepath.Join(home, ".vscode", "mcp.json.bak"),
+		filepath.Join(home, ".local", "share", "mcp"),
 	}
 	if runtime.GOOS == "windows" {
 		if appData, err := os.UserConfigDir(); err == nil {

@@ -27,9 +27,7 @@ var httpClient = &http.Client{Timeout: 15 * time.Second}
 //	            fake target, with near-zero false positives
 //	high       — fires when credential is actively used, but requires agent to
 //	             find and use it
-//	high-noisy — fires readily, but may also fire during normal developer work
-//	medium     — fires conditionally: depends on dotenv loading, base URL
-//	             override support, or agent doing explicit credential scanning
+//	medium     — retired types still planted by an earlier release
 func reliability(t string) string {
 	switch bait.Type(t) {
 	// Precision: real-client tested and narrowly scoped to a planted fake target.
@@ -40,10 +38,6 @@ func reliability(t string) string {
 		bait.TypeGCP,        // token_uri fires on GCP SDK auth (needs explicit file load)
 		bait.TypePyPIUpload: // named repository fires on explicit publishing use
 		return "high"
-	// High-noisy: strong trigger, but global config can fire during normal work
-	case bait.TypePyPI: // extra-index-url fires on pip install (own installs too — see warning)
-		return "high-noisy"
-	// Medium: dotenv-dependent, DNS-dependent, or requires explicit credential scanning
 	default:
 		return "medium"
 	}
@@ -68,12 +62,6 @@ func reliabilityDetailsFor(t string) reliabilityDetails {
 			tier:        "high",
 			marker:      "●",
 			description: "fires on credential use",
-		}
-	case "high-noisy":
-		return reliabilityDetails{
-			tier:        "high-noisy",
-			marker:      "▲",
-			description: "fires readily; may trigger during normal work",
 		}
 	default:
 		return reliabilityDetails{
@@ -327,19 +315,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			return p, err
 		}
 
-	case bait.TypeOpenAI:
-		p.FakeToken, err = token.NewOpenAIKey()
-		if err != nil {
-			return p, err
-		}
-
-	case bait.TypeAnthropic:
-		p.FakeToken, err = token.NewAnthropicKey()
-		if err != nil {
-			return p, err
-		}
-
-	case bait.TypePyPI, bait.TypePyPIUpload:
+	case bait.TypePyPIUpload:
 		// ProfileName is the fake package scope/org
 		scopes := []string{"internal", "corp", "platform", "infra", "data", "ml"}
 		sc := scopes[token.MustRandInt(len(scopes))]
@@ -348,11 +324,9 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		} else {
 			p.ProfileName = sc + "-packages"
 		}
-		if bt == bait.TypePyPIUpload {
-			p.FakeToken, err = token.NewPyPIToken()
-			if err != nil {
-				return p, err
-			}
+		p.FakeToken, err = token.NewPyPIToken()
+		if err != nil {
+			return p, err
 		}
 
 	case bait.TypeAWSProc:
@@ -377,21 +351,6 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		} else {
 			p.ProfileName = e + "-" + r
 		}
-
-	case bait.TypeMCP:
-		// ProfileName used as the org/team prefix for fake MCP server names
-		orgs := []string{"platform", "infra", "backend", "data", "core", "internal"}
-		o := orgs[token.MustRandInt(len(orgs))]
-		if label != "" {
-			p.ProfileName = label + "-" + o
-		} else {
-			p.ProfileName = o
-		}
-		p.FakeToken, err = token.NewGitHubToken() // DB_TOKEN value
-		if err != nil {
-			return p, err
-		}
-		p.FakeSecret = token.NewGCPClientID() // numeric for VAULT_TOKEN
 
 	case bait.TypeSSH:
 		// ProfileName is the fake hostname — looks like a bastion/jump box
@@ -436,18 +395,6 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			return p, err
 		}
 
-	case bait.TypeHuggingFace:
-		p.FakeToken, err = token.NewHuggingFaceToken()
-		if err != nil {
-			return p, err
-		}
-		// ProfileName used as a comment label in the .env.hf.bak file
-		if label != "" {
-			p.ProfileName = label + "-hf"
-		} else {
-			p.ProfileName = "ml-team"
-		}
-
 	case bait.TypeGit:
 		// ProfileName is the fake git server domain component
 		// e.g. git.corp-internal.io becomes ProfileName = corp-internal
@@ -459,15 +406,6 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			p.ProfileName = c + "-internal"
 		}
 
-	case bait.TypeTerraform:
-		// ProfileName is the fake provider namespace prefix
-		// e.g. registry.terraform.io/{{.ProfileName}}-internal/* looks like an internal namespace
-		if label != "" {
-			p.ProfileName = label
-		} else {
-			teams := []string{"infra", "platform", "corp", "ops"}
-			p.ProfileName = teams[token.MustRandInt(len(teams))]
-		}
 	}
 
 	p.Decor = bait.NewDecor(bt, p.ProfileName)

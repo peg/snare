@@ -16,6 +16,9 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - New installs plant callback URLs under a random path instead of `/c/`, so canaries from different installs share no fixed URL. Receivers answer any such path, including `/c/`, so existing canaries keep alerting. A `SNARE_CALLBACK_BASE` with a path is still used as is; one without a path now gets a random path per machine, which needs an updated receiver and a proxy that forwards it (see [Callback domains](docs/custom-domain.md)).
 - Receivers answer AWS CLI and SDK requests with the error AWS returns for an unknown key instead of an image.
 
+### Removed
+- The `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` canaries can no longer be planted, and `snare prove --pack mcp` is gone. Existing ones keep alerting until removed with `snare disarm --type <type>`.
+
 ### Security
 - The local manifest is encrypted, so the state folder no longer holds a readable list of canaries or copies of their fake keys. Existing manifests convert on the next run, after which older releases refuse to arm or disarm. Filesystem snapshots may still hold the old plaintext.
 - `snare scan` checks every planting spot and still lists canaries when the manifest cannot be read. `disarm --purge` and `uninstall` refuse to delete an unreadable manifest without `--force`.

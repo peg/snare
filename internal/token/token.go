@@ -112,16 +112,6 @@ func NewAWSSecretKey() (string, error) {
 	return randString(40, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/")
 }
 
-// NewGitHubToken generates a realistic GitHub PAT.
-// Format: ghp_ + 36 alphanumeric chars (matches classic PAT format).
-func NewGitHubToken() (string, error) {
-	s, err := randString(36, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-	if err != nil {
-		return "", err
-	}
-	return "ghp_" + s, nil
-}
-
 // NewGCPProjectID generates a realistic GCP project ID.
 // Format: <adjective>-<noun>-<digits> e.g. "prod-gateway-382941"
 func NewGCPProjectID() string {
@@ -163,26 +153,6 @@ func NewGCPPrivateKeyID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-// NewOpenAIKey generates a realistic OpenAI API key.
-// Format: sk-proj- + 48 alphanumeric chars (matches current OpenAI key format).
-func NewOpenAIKey() (string, error) {
-	s, err := randString(48, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-	if err != nil {
-		return "", err
-	}
-	return "sk-proj-" + s, nil
-}
-
-// NewAnthropicKey generates a realistic Anthropic API key.
-// Format: sk-ant-api03- + 48 alphanumeric chars.
-func NewAnthropicKey() (string, error) {
-	s, err := randString(48, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
-	if err != nil {
-		return "", err
-	}
-	return "sk-ant-api03-" + s, nil
 }
 
 // NewFakeRSAPrivateKey generates a fully valid RSA-2048 PEM key for use as a
@@ -266,16 +236,6 @@ func base64url(data []byte) string {
 		result.WriteByte(enc[val>>0&0x3F])
 	}
 	return result.String()
-}
-
-// NewHuggingFaceToken generates a realistic Hugging Face API token.
-// Format: hf_ + 37 alphanumeric chars (matches real HF token format).
-func NewHuggingFaceToken() (string, error) {
-	s, err := randString(37, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-	if err != nil {
-		return "", err
-	}
-	return "hf_" + s, nil
 }
 
 // MustRandInt returns a random int in [0, max). Exported for use by CLI.

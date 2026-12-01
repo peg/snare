@@ -694,7 +694,7 @@ func TestDefaultArmOutput(t *testing.T) {
 }
 
 // TestAllFlagOutput verifies that `snare arm --all --dry-run` plants every
-// non-deprecated canary type and mentions "Full mode".
+// canary type and mentions "Full mode".
 func TestAllFlagOutput(t *testing.T) {
 	home := t.TempDir()
 
@@ -725,7 +725,7 @@ func TestAllFlagOutput(t *testing.T) {
 		t.Error("expected --all output to mention full mode or all canary types")
 	}
 
-	// --all plants every supported canary type except deprecated ones.
+	// --all plants every supported canary type.
 	wantTypes := []bait.Type{
 		bait.TypeAWSProc,
 		bait.TypeSSH,
@@ -735,7 +735,6 @@ func TestAllFlagOutput(t *testing.T) {
 		bait.TypeAWS,
 		bait.TypeGCP,
 		bait.TypePyPIUpload,
-		bait.TypeMCP,
 	}
 	for _, bt := range wantTypes {
 		needle := fmt.Sprintf("%s →", bt)
@@ -743,41 +742,10 @@ func TestAllFlagOutput(t *testing.T) {
 			t.Errorf("arm --all --dry-run missing %s; output:\n%s", bt, stdout)
 		}
 	}
-	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform} {
+	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform, bait.TypeMCP} {
 		if strings.Contains(stdout, fmt.Sprintf(" %s →", bt)) {
-			t.Errorf("arm --all --dry-run planted deprecated %s; output:\n%s", bt, stdout)
+			t.Errorf("arm --all --dry-run planted retired %s; output:\n%s", bt, stdout)
 		}
-	}
-}
-
-func TestDeprecatedCanaryWarnsButPlants(t *testing.T) {
-	home := t.TempDir()
-	snareDir := filepath.Join(home, "state")
-	if err := os.MkdirAll(snareDir, 0700); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	cfg := map[string]string{
-		"device_id":     "dev-deprecated-test",
-		"device_secret": "deadbeefdeadbeefdeadbeefdeadbeef",
-		"callback_base": "https://snare.sh/c",
-	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(filepath.Join(snareDir, "config.json"), data, 0600); err != nil {
-		t.Fatalf("WriteFile config: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(snareDir, "manifest.json"), []byte(`{"canaries":[]}`), 0600); err != nil {
-		t.Fatalf("WriteFile manifest: %v", err)
-	}
-
-	stdout, stderr, exitCode := runSnare(t, home, "plant", "--type", string(bait.TypeTerraform), "--dry-run")
-	if exitCode != 0 {
-		t.Fatalf("plant --type terraform failed (%d): %s", exitCode, stderr)
-	}
-	if !strings.Contains(stderr, "deprecated") {
-		t.Errorf("expected deprecation warning on stderr, got: %s", stderr)
-	}
-	if !strings.Contains(stdout, "would plant terraform") {
-		t.Errorf("expected terraform dry-run plant, got: %s", stdout)
 	}
 }
 
