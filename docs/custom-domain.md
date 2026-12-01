@@ -254,7 +254,7 @@ To move hosted canaries from `snare.sh/c` to the neutral host, run the same
 commands without any of the environment variables. Re-enrolling gives the
 machine a new device ID.
 
-`snare scan` reports leftover canary URLs on any host and path, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
+`snare scan` reports leftover canary URLs on `/c/` or on this machine's callback host, but it looks only in `~/.aws`, `~/.config`, `~/.kube`, `~/.ssh`,
 `~/.npmrc`, `~/.pip`, `~/.env`, `~/.env.local` and `~/.env.production`. Check git by hand with
 `grep -nE '/[0-9a-f]{32}' ~/.gitconfig`. If scan suggests `snare disarm --purge && snare arm`,
 set the environment variables again before `arm`, or the machine enrolls with
