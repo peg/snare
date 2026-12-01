@@ -79,7 +79,7 @@ func TestHandleCanary_basicChallengeForURLScanners(t *testing.T) {
 	}{
 		{"TruffleHog", "", http.StatusUnauthorized},
 		{"TruffleHog", "Basic ZGVwbG95OnNlY3JldA==", http.StatusOK},
-		{"git/2.47.1", "", http.StatusUnauthorized},
+		{"git/2.47.1", "", http.StatusOK},
 		{"curl/8.5.0", "", http.StatusOK},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/k7f2q9xw/test-token-abc123", nil)

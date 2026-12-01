@@ -107,8 +107,13 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 	_, statErr := os.Stat(targetPath)
 	fileExists := statErr == nil
 	mode := manifest.ModeNewFile
-	if fileExists {
+	// The store helper may later add real credentials to a file snare
+	// created, so git-credentials is always removed by cutting its line.
+	if fileExists || t == TypeGitCreds {
 		mode = manifest.ModeAppend
+	}
+	if t == TypeGitCreds && !scannerPathPattern.MatchString(params.CallbackURL) {
+		return nil, fmt.Errorf("callback URL %q has a path character outside [A-Za-z0-9_/]; URL scanners would cut it short", params.CallbackURL)
 	}
 
 	// Appending a second [distutils] block would produce an invalid .pypirc.
@@ -138,9 +143,6 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		}
 		if bytes.Contains(existing, []byte(params.TokenID)) {
 			return nil, fmt.Errorf("canary %s already present in %s", params.TokenID, targetPath)
-		}
-		if len(existing) > 0 && existing[len(existing)-1] != '\n' && !strings.HasPrefix(content, "\n") {
-			return nil, fmt.Errorf("%s does not end with a newline; add one and retry", targetPath)
 		}
 	}
 
@@ -367,22 +369,13 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 		return fmt.Errorf("%s: canary ID still present after excision — duplicate entry? Use --force", c.Path)
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	_, err = tmp.WriteString(newContent)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp.Name(), origMode)
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+	// A git-credentials file snare created is deleted rather than left empty.
+	if newContent == "" && c.Type == string(TypeGitCreds) {
+		err = os.Remove(path)
+	} else {
+		err = writeAtomic(path, newContent, origMode)
 	}
 	if err != nil {
-		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("replacing %s: %w", c.Path, err)
 	}
 
@@ -391,6 +384,27 @@ func removeAppended(c manifest.Canary, force bool, dryRun bool) error {
 
 	fmt.Printf("  removed canary block from %s\n", c.Path)
 	return nil
+}
+
+func writeAtomic(path, content string, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+strings.TrimPrefix(filepath.Base(path), ".")+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	_, err = tmp.WriteString(content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), mode)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // BackupPath returns where the pre-plant copy of path is kept. Backups live
@@ -533,6 +547,10 @@ var goos = runtime.GOOS
 
 // Callback URLs are interpolated into sh, cmd.exe and config syntaxes, so
 // they are limited to characters that are inert in all of them.
+// scannerPathPattern is the callback URL shape a URL scanner keeps whole:
+// its path ends at the first character outside [\w/].
+var scannerPathPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_]+)+$`)
+
 var callbackURLPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/?$`)
 
 // CheckCallbackURL rejects callback URLs that are unsafe to plant.
@@ -770,6 +788,7 @@ credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{h
 	// even if nobody uses the credential. The path must stay within [\w/]:
 	// that detector cuts the URL at the first other character.
 	TypeGitCreds: template.Must(template.New("git-credentials").Funcs(template.FuncMap{"userinfo": withUserinfo}).Parse(
-		`{{userinfo .CallbackURL .Account .FakeToken}}
+		`
+{{userinfo .CallbackURL .Account .FakeToken}}
 `)),
 }
