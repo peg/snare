@@ -244,6 +244,17 @@ func checkFileForOrphans(path string, covered map[pathID]bool, active []manifest
 
 // cmdScan checks each active canary against disk and reports status.
 func cmdScan(args []string) {
+	bad := scanCanaries()
+	if scanAutorun(hasFlag(args, "--accept")) {
+		bad = true
+	}
+	if bad {
+		os.Exit(1)
+	}
+}
+
+// scanCanaries prints the canary report and reports whether anything is wrong.
+func scanCanaries() bool {
 	m, err := manifest.Load()
 	if err != nil {
 		// Without the manifest every planted canary shows up as unrecorded.
@@ -254,7 +265,8 @@ func cmdScan(args []string) {
 	active := m.Active()
 	if len(active) == 0 && err == nil {
 		fmt.Println("No active canaries. Run `snare arm` to deploy.")
-		return
+		fmt.Println()
+		return false
 	}
 
 	results := ScanManifest(m)
@@ -337,7 +349,7 @@ func cmdScan(args []string) {
 	if err != nil {
 		fmt.Println("  The manifest could not be read, so every canary above shows as orphaned.")
 		fmt.Println("  Remove them by hand; `snare disarm --purge` would delete the manifest without removing them.")
-		os.Exit(1)
+		return true
 	}
 	if nModified == 0 && nMissing == 0 && len(orphans) == 0 {
 		fmt.Println("  ✓ All active canary files are present and unchanged.")
@@ -357,10 +369,7 @@ func cmdScan(args []string) {
 		fmt.Println("     These may be from a previous install. Run `snare disarm --purge && snare arm` to clean up.")
 	}
 
-	// Exit non-zero if anything is wrong
-	if nModified > 0 || nMissing > 0 || len(orphans) > 0 {
-		os.Exit(1)
-	}
+	return nModified > 0 || nMissing > 0 || len(orphans) > 0
 }
 
 var legacyDotenvNames = map[string]bool{".env": true, ".env.local": true, ".env.production": true, ".env.hf": true}
