@@ -3,7 +3,6 @@ package bait_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -481,8 +480,9 @@ func TestRemoveModifiedContent(t *testing.T) {
 	}
 }
 
-// TestBackupCreatedOnAppend verifies that a backup is created when appending.
-func TestBackupCreatedOnAppend(t *testing.T) {
+// TestNoCopyKeptAfterAppend verifies the pre-append copy, a plaintext original
+// whose diff would show the canary, is gone once the write succeeds.
+func TestNoCopyKeptAfterAppend(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "credentials")
 	existing := "[real-profile]\naws_access_key_id = AKIAREALKEY\n"
@@ -490,21 +490,14 @@ func TestBackupCreatedOnAppend(t *testing.T) {
 	if err := os.WriteFile(path, []byte(existing), 0600); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-
-	params := testParams(t, bait.TypeAWS)
-	_, err := bait.Plant(bait.TypeAWS, params, path, false)
-	if err != nil {
+	if _, err := bait.Plant(bait.TypeAWS, testParams(t, bait.TypeAWS), path, false); err != nil {
 		t.Fatalf("Plant: %v", err)
 	}
-
-	// backup must exist with original content
-	bakPath := backupPath(t, path)
-	bakData, err := os.ReadFile(bakPath)
-	if err != nil {
-		t.Fatalf("backup file not created: %v", err)
+	if data, _ := os.ReadFile(path); !strings.HasPrefix(string(data), existing) {
+		t.Fatalf("original content changed: %q", data)
 	}
-	if string(bakData) != existing {
-		t.Errorf("backup content mismatch\nwant: %q\ngot:  %q", existing, string(bakData))
+	if _, err := os.Stat(backupPath(t, path)); !os.IsNotExist(err) {
+		t.Fatalf("copy kept after plant, stat err = %v", err)
 	}
 }
 
@@ -541,10 +534,10 @@ func TestBackupRemovedOnDisarm(t *testing.T) {
 		t.Fatalf("Plant: %v", err)
 	}
 
-	// Backup must exist after plant
+	// An older release kept the copy until teardown.
 	bakPath := backupPath(t, path)
-	if _, err := os.Stat(bakPath); err != nil {
-		t.Fatalf("backup not found after plant: %v", err)
+	if err := os.WriteFile(bakPath, []byte(existing), 0600); err != nil {
+		t.Fatal(err)
 	}
 
 	c := manifest.Canary{
@@ -1035,7 +1028,7 @@ func backupPath(t *testing.T, path string) string {
 	return bak
 }
 
-func TestBackupKeptOutsideTargetDir(t *testing.T) {
+func TestCopyKeptInStateDirUntilWritten(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -1068,11 +1061,15 @@ func TestBackupKeptOutsideTargetDir(t *testing.T) {
 	if !strings.HasPrefix(bak, home+string(os.PathSeparator)) || strings.Contains(strings.ToLower(bak), "snare") {
 		t.Fatalf("backup %s is outside the state dir", bak)
 	}
-	if info, err := os.Stat(bak); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
-		t.Fatalf("backup stat = %v, %v; want 0600 file", info, err)
+	for _, p := range []string{bak, legacy} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed once the canary is written, stat err = %v", p, err)
+		}
 	}
-	if info, err := os.Stat(filepath.Dir(bak)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
-		t.Fatalf("backups dir stat = %v, %v; want 0700", info, err)
+	for _, p := range []string{bak, legacy} {
+		if err := os.WriteFile(p, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	c := manifest.Canary{ID: placed.TokenID, Path: placed.Path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
 	if err := bait.Remove(c, false, false); err != nil {
