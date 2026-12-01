@@ -67,6 +67,7 @@ const CANARY_TYPES = {
   git:       { emoji: "🌿", color: 0xF05033, name: "Git"         },
   "git-credentials": { emoji: "🌿", color: 0xF05033, name: "Git credentials" },
   "git-history": { emoji: "🌿", color: 0xF05033, name: "Git history" },
+  "keycloak":    { emoji: "🔑", color: 0x4D4D4D, name: "Keycloak admin token" },
   terraform: { emoji: "🏗️",  color: 0x7B42BC, name: "Terraform"  },
 };
 
@@ -192,7 +193,7 @@ export default {
           ctx.waitUntil(processAlert(match[1], metadata, env, ctx).catch(() =>
             console.error("ALERT_ERROR token=***")));
         }
-        return decoyResponse(request, match[2] || "");
+        return await decoyResponse(request, match[1], match[2] || "");
       }
       return new Response("not found", { status: 404 });
     } catch (error) {
@@ -919,9 +920,11 @@ function buildGenericPayload(event, meta, type, fromCloud) {
 // Answer clients that parse JSON the way their real server would, chosen from
 // the request alone so the reply never reveals whether a token is registered.
 const K8S_PATH = /^\/(?:api|apis|version|openapi)(?:[/?]|$)/;
-function decoyResponse(request, rest) {
+async function decoyResponse(request, token, rest) {
   const ua = request.headers.get("user-agent") || "";
   const sub = rest.replace(/^\/proof\/[0-9a-f]{32}/, "");
+  const kc = request.method === "GET" && sub.match(KEYCLOAK_PATH);
+  if (kc) return keycloakResponse(new URL(request.url), token, kc);
   if (K8S_PATH.test(sub) || /^kubectl\//i.test(ua)) {
     return json({ kind: "Status", apiVersion: "v1", metadata: {}, status: "Failure",
       message: "Unauthorized", reason: "Unauthorized", code: 401 }, 401);
@@ -937,6 +940,36 @@ function decoyResponse(request, rest) {
   return gif();
 }
 const BASIC_PROBE = /^TruffleHog\b/i;
+
+// JWT scanners verify the keycloak canary's token by OIDC discovery: issuer
+// metadata, then the JWKS. The signing key derives from the token ID, as in
+// the CLI's internal/bait/keycloak.go.
+const KEYCLOAK_PATH = /^\/realms\/[A-Za-z0-9_-]{1,64}(\/\.well-known\/openid-configuration|\/protocol\/openid-connect\/certs)$/;
+const ED25519_PKCS8 = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+async function keycloakResponse(url, token, [, tail]) {
+  const iss = url.origin + url.pathname.slice(0, -tail.length);
+  if (tail.endsWith("certs")) return json({ keys: [await keycloakJWK(token)] });
+  const oidc = iss + "/protocol/openid-connect";
+  return json({ issuer: iss, authorization_endpoint: oidc + "/auth", token_endpoint: oidc + "/token",
+    introspection_endpoint: oidc + "/token/introspect", userinfo_endpoint: oidc + "/userinfo",
+    end_session_endpoint: oidc + "/logout", jwks_uri: oidc + "/certs",
+    grant_types_supported: ["authorization_code", "implicit", "refresh_token", "password", "client_credentials"],
+    response_types_supported: ["code", "none", "id_token", "token", "id_token token", "code id_token", "code token", "code id_token token"],
+    subject_types_supported: ["public", "pairwise"],
+    id_token_signing_alg_values_supported: ["EdDSA", "RS256", "ES256", "PS256"],
+    token_endpoint_auth_methods_supported: ["private_key_jwt", "client_secret_basic", "client_secret_post", "client_secret_jwt"],
+    scopes_supported: ["openid", "profile", "email", "roles", "web-origins", "offline_access"],
+    code_challenge_methods_supported: ["plain", "S256"] });
+}
+async function keycloakJWK(token) {
+  const sha = async text => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  const seed = await sha(`snare-keycloak-v1\0signing-key\0${token}`);
+  const key = await crypto.subtle.importKey("pkcs8", new Uint8Array([...ED25519_PKCS8, ...seed]), { name: "Ed25519" }, true, ["sign"]);
+  const { x } = await crypto.subtle.exportKey("jwk", key);
+  const kid = btoa(String.fromCharCode(...await sha(`{"crv":"Ed25519","kty":"OKP","x":"${x}"}`)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { kid, kty: "OKP", alg: "EdDSA", use: "sig", crv: "Ed25519", x };
+}
 
 // An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
 // query and XML services the STS-style 403.
@@ -998,4 +1031,5 @@ export {
   resolveWebhooks,
   shouldFilter,
   validateAuth,
+  keycloakJWK,
 };

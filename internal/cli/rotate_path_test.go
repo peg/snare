@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/manifest"
 )
 
@@ -102,6 +103,32 @@ func TestRotatePathRewritesCanariesInPlace(t *testing.T) {
 	}
 	if out, errOut, code := runSnare(t, home, "disarm"); code != 0 {
 		t.Fatalf("disarm after rotate: %s %s", out, errOut)
+	}
+}
+
+func TestRotatePathResignsKeycloakToken(t *testing.T) {
+	home := t.TempDir()
+	api := newFakeSnareAPI(t)
+	defer api.Close()
+	api.AddDevice("dev-kc", strings.Repeat("e", 64))
+	writeTestConfig(t, home, api.URL()+"/c", "dev-kc", strings.Repeat("e", 64), "")
+	writeTestManifest(t, home, manifest.Manifest{Version: 2, DeviceID: "dev-kc", Canaries: []manifest.Canary{}})
+	if out, errOut, code := runSnare(t, home, "plant", "--type", "keycloak"); code != 0 {
+		t.Fatalf("plant: %s %s", out, errOut)
+	}
+	if out, errOut, code := runSnare(t, home, "rotate", "--path"); code != 0 {
+		t.Fatalf("rotate --path: %s %s", out, errOut)
+	}
+	base := strings.Fields(readCallbackBase(t, home))[0]
+	c := mustLatestActiveCanaryByType(t, loadManifestForHome(t, home), "keycloak")
+	if want := bait.KeycloakConfig(base+"/"+c.ID, c.ID, c.PlantedAt); c.Content != want {
+		t.Fatalf("content not re-signed for %s:\n%s", base, c.Content)
+	}
+	if disk, err := os.ReadFile(c.Path); err != nil || string(disk) != c.Content {
+		t.Fatalf("disk differs: %v", err)
+	}
+	if out, errOut, code := runSnare(t, home, "disarm"); code != 0 {
+		t.Fatalf("disarm: %s %s", out, errOut)
 	}
 }
 

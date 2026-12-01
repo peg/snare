@@ -34,6 +34,7 @@ const (
 	TypeGit        Type = "git"
 	TypeGitCreds   Type = "git-credentials"
 	TypeGitHistory Type = "git-history"
+	TypeKeycloak   Type = "keycloak"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
@@ -123,8 +124,13 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		return nil, fmt.Errorf("callback URL %q has a path character outside [A-Za-z0-9_/]; URL scanners would cut it short", params.CallbackURL)
 	}
 
-	// Appending a second [distutils] block would produce an invalid .pypirc.
-	if t == TypePyPIUpload && fileExists {
+	if t == TypeKeycloak && params.PlantedAt.IsZero() {
+		return nil, fmt.Errorf("%s canary needs a plant time", t)
+	}
+
+	// Appending a second [distutils] block would produce an invalid .pypirc,
+	// and a second JSON document an invalid kcadm.config.
+	if (t == TypePyPIUpload || t == TypeKeycloak) && fileExists {
 		return nil, fmt.Errorf("%s already exists — %s canary requires a new file (appending would create invalid config). Remove the existing file first or use a different path", targetPath, t)
 	}
 
@@ -559,6 +565,8 @@ func DefaultPaths(t Type) ([]string, error) {
 		return []string{filepath.Join(home, ".git-credentials")}, nil
 	case TypeGitHistory:
 		return historyRepoPaths(home), nil
+	case TypeKeycloak:
+		return []string{filepath.Join(home, ".keycloak", "kcadm.config")}, nil
 	default:
 		return nil, fmt.Errorf("no default paths for type %s", t)
 	}
@@ -856,4 +864,9 @@ credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{h
 DEPLOY_USER={{.Account}}
 DEPLOY_REMOTE={{userinfo .CallbackURL .Account .FakeToken}}
 `)),
+
+	// Keycloak: an admin CLI session (see keycloak.go). JWT scanners verify
+	// the token through the issuer's OIDC discovery; kcadm calls serverUrl.
+	TypeKeycloak: template.Must(template.New("keycloak").Funcs(template.FuncMap{"kcadm": KeycloakConfig}).Parse(
+		`{{kcadm .CallbackURL .TokenID .PlantedAt}}`)),
 }

@@ -41,6 +41,7 @@ var canaryTypes = map[string]canaryTypeMeta{
 	"git":             {Emoji: "🌿", Name: "Git"},
 	"git-credentials": {Emoji: "🌿", Name: "Git credentials"},
 	"git-history":     {Emoji: "🌿", Name: "Git history"},
+	"keycloak":        {Emoji: "🔑", Name: "Keycloak admin token"},
 	"terraform":       {Emoji: "🧱", Name: "Terraform"},
 	"generic":         {Emoji: "🗝️", Name: "Generic"},
 }

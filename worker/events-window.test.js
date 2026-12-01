@@ -135,6 +135,28 @@ describe("proof correlation", () => {
     expect(replies).toEqual([[401, 'Basic realm="Restricted"'], [200, null], [200, null], [200, null]]);
   });
 
+  it("serves OIDC discovery and a JWKS that verifies the keycloak canary's token", async () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    const fetchJSON = async path => {
+      const env = await ownerEnv();
+      let pending;
+      const resp = await worker.fetch(new Request(`https://snare.sh/k3j9x2/${id}${path}`, {
+        headers: { "cf-connecting-ip": "198.51.100.7", "user-agent": "TruffleHog" } }), env, { waitUntil(p) { pending = p; } });
+      await pending;
+      expect(resp.status).toBe(200);
+      return resp.json();
+    };
+    const doc = await fetchJSON("/realms/master/.well-known/openid-configuration");
+    expect(doc.issuer).toBe(`https://snare.sh/k3j9x2/${id}/realms/master`);
+    expect(doc.jwks_uri).toBe(`${doc.issuer}/protocol/openid-connect/certs`);
+    // Same key as internal/bait.KeycloakKey for this ID.
+    expect((await fetchJSON("/realms/master/protocol/openid-connect/certs")).keys).toEqual([{
+      kid: "JVIIdrYIC_sb-mR1en0_A-yEWf4OECi9CqiqA1aAfes", kty: "OKP", alg: "EdDSA", use: "sig", crv: "Ed25519",
+      x: "IpsNKCut9D0BrxtPndtSMbi_bd0R4LMTmUj_Ytp5ELg" }]);
+    expect((await fetchJSON(`/proof/${PROOF}/realms/master/.well-known/openid-configuration`)).issuer)
+      .toBe(`https://snare.sh/k3j9x2/${id}/proof/${PROOF}/realms/master`);
+  });
+
   it("answers AWS clients with an STS-style 403", async () => {
     for (const headers of [{ "user-agent": "aws-cli/2.17.0 md/Botocore#1.35.0" }, { "user-agent": "Boto3/1.35.0" },
       { "user-agent": "aws-sdk-go-v2/1.30.0" }, { authorization: "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/x" }]) {

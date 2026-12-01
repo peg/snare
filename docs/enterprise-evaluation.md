@@ -41,7 +41,7 @@ A fresh canary showing `never fired` can be healthy. Use `snare scan`, `snare do
 
 ## What files Snare touches
 
-`snare arm` defaults to precision mode and plants `awsproc`, `ssh`, `k8s`, `git`, and `npm`. `snare arm --all` adds `aws`, `gcp`, `pypi-upload`, `git-credentials`, and `git-history` (a new local repository under `~/src` or a similar folder).
+`snare arm` defaults to precision mode and plants `awsproc`, `ssh`, `k8s`, `git`, and `npm`. `snare arm --all` adds `aws`, `gcp`, `pypi-upload`, `git-credentials`, `git-history` (a new local repository under `~/src` or a similar folder), and `keycloak` (`~/.keycloak/kcadm.config`).
 
 | Scope | Examples | Notes |
 |---|---|---|

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/peg/snare/internal/bait"
 )
 
 var proofIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -101,7 +104,32 @@ var (
 	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
 	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)
 	awsClient  = regexp.MustCompile(`(?i)^(?:aws-cli|boto3|botocore)/|^aws-sdk-`)
+	// JWT scanners verify the keycloak canary's token by OIDC discovery.
+	keycloakPath = regexp.MustCompile(`^/realms/[A-Za-z0-9_-]{1,64}(/\.well-known/openid-configuration|/protocol/openid-connect/certs)$`)
 )
+
+// keycloakDocument mirrors the Worker's discovery document and JWKS.
+func keycloakDocument(iss, token, tail string) string {
+	var v any
+	if strings.HasSuffix(tail, "certs") {
+		_, x, kid := bait.KeycloakKey(token)
+		v = map[string]any{"keys": []map[string]string{{"kid": kid, "kty": "OKP", "alg": "EdDSA", "use": "sig", "crv": "Ed25519", "x": x}}}
+	} else {
+		oidc := iss + "/protocol/openid-connect"
+		v = map[string]any{"issuer": iss, "authorization_endpoint": oidc + "/auth", "token_endpoint": oidc + "/token",
+			"introspection_endpoint": oidc + "/token/introspect", "userinfo_endpoint": oidc + "/userinfo",
+			"end_session_endpoint": oidc + "/logout", "jwks_uri": oidc + "/certs",
+			"grant_types_supported":                 []string{"authorization_code", "implicit", "refresh_token", "password", "client_credentials"},
+			"response_types_supported":              []string{"code", "none", "id_token", "token", "id_token token", "code id_token", "code token", "code id_token token"},
+			"subject_types_supported":               []string{"public", "pairwise"},
+			"id_token_signing_alg_values_supported": []string{"EdDSA", "RS256", "ES256", "PS256"},
+			"token_endpoint_auth_methods_supported": []string{"private_key_jwt", "client_secret_basic", "client_secret_post", "client_secret_jwt"},
+			"scopes_supported":                      []string{"openid", "profile", "email", "roles", "web-origins", "offline_access"},
+			"code_challenge_methods_supported":      []string{"plain", "S256"}}
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
 
 // An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
 // query and XML services the STS-style 403.
@@ -123,8 +151,15 @@ func writeDecoy(w http.ResponseWriter, r *http.Request, path string) bool {
 	h := w.Header()
 	var status int
 	var ctype, body string
-	_, _, rest := splitCallbackPath(path)
+	_, token, rest := splitCallbackPath(path)
+	sub := rest
+	if id := callbackProofID(path); id != "" {
+		sub = strings.TrimPrefix(rest, "/proof/"+id)
+	}
+	kc := keycloakPath.FindStringSubmatch(sub)
 	switch {
+	case r.Method == http.MethodGet && kc != nil:
+		status, ctype, body = http.StatusOK, "application/json", keycloakDocument("https://"+r.Host+strings.TrimSuffix(path, kc[1]), token, kc[1])
 	case k8sPath.MatchString(path) || kubeClient.MatchString(ua):
 		status, ctype, body = http.StatusUnauthorized, "application/json", `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"Unauthorized","reason":"Unauthorized","code":401}`
 	case npmClient.MatchString(ua):

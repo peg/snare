@@ -26,6 +26,7 @@ var detectionProof = map[bait.Type]proofLevel{
 	bait.TypePyPIUpload: proofTemplate,
 	bait.TypeGitCreds:   proofManualProbe,
 	bait.TypeGitHistory: proofManualProbe,
+	bait.TypeKeycloak:   proofManualProbe,
 }
 
 func proofLevelFor(t bait.Type) proofLevel {

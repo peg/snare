@@ -24,6 +24,7 @@ Proof levels:
 | `pypi-upload` | No | Template only | A publisher explicitly selects the named internal repository from the planted `.pypirc`. |
 | `git-credentials` | No | Manual probe | A URL secret scanner (TruffleHog's URI detector) or anything else requests the credentialed URL in `~/.git-credentials`. The receiver answers 200 with credentials and a Basic challenge without, so the scanner reports it as verified. |
 | `git-history` | No | Manual probe | Something reads the history of the planted local repository and requests the credentialed deploy URL from a deleted commit; `trufflehog git` does this when it verifies findings. |
+| `keycloak` | No | Manual probe | Something verifies the planted access token: JWT scanners such as TruffleHog fetch `<issuer>/.well-known/openid-configuration` and the JWKS it names, both on the callback URL. `kcadm.sh` calls the same server. Scanners skip the token once expired (one year after planting). |
 
 The CI canary lab runs in strict mode: missing AWS CLI, OpenSSH, kubectl, Git,
 npm, or google-auth dependencies fail the job instead of silently skipping the

@@ -21,6 +21,7 @@ func TestAllCanaryTypesMatchesImplementedInventory(t *testing.T) {
 		bait.TypePyPIUpload,
 		bait.TypeGitCreds,
 		bait.TypeGitHistory,
+		bait.TypeKeycloak,
 	}
 
 	if len(allCanaryTypes) != len(want) {

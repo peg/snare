@@ -24,6 +24,7 @@ var allCanaryTypes = []bait.Type{
 	bait.TypePyPIUpload,
 	bait.TypeGitCreds,
 	bait.TypeGitHistory,
+	bait.TypeKeycloak,
 }
 
 // retiredCanaryTypes remain recognizable so existing manifests can be

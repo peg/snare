@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/peg/snare/internal/bait"
 )
 
 // testServer creates a Server backed by a temp SQLite DB for use in tests.
@@ -68,6 +70,35 @@ func TestHandleCanary_jsonClientsGet401(t *testing.T) {
 		if rr.Code != http.StatusUnauthorized || rr.Header().Get("Content-Type") != "application/json" {
 			t.Errorf("%s %s: got %d %q, want 401 application/json", c.ua, c.path, rr.Code, rr.Header().Get("Content-Type"))
 		}
+	}
+}
+
+func TestHandleCanary_keycloakDiscoveryMatchesPlantedKey(t *testing.T) {
+	s := testServer(t)
+	const id = "0123456789abcdef0123456789abcdef"
+	get := func(path string, v any) {
+		req := httptest.NewRequest(http.MethodGet, "https://edge.example.net/k3j9x2/"+id+path, nil)
+		req.Header.Set("User-Agent", "TruffleHog")
+		rr := httptest.NewRecorder()
+		s.handleCanary(rr, req)
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), v) != nil {
+			t.Fatalf("%s: %d %s", path, rr.Code, rr.Body)
+		}
+	}
+	var doc struct {
+		Issuer  string `json:"issuer"`
+		JWKSURI string `json:"jwks_uri"`
+	}
+	get("/realms/master/.well-known/openid-configuration", &doc)
+	iss := "https://edge.example.net/k3j9x2/" + id + "/realms/master"
+	if doc.Issuer != iss || doc.JWKSURI != iss+"/protocol/openid-connect/certs" {
+		t.Fatalf("discovery = %+v", doc)
+	}
+	var set struct{ Keys []map[string]string }
+	get("/realms/master/protocol/openid-connect/certs", &set)
+	_, x, kid := bait.KeycloakKey(id)
+	if len(set.Keys) != 1 || set.Keys[0]["x"] != x || set.Keys[0]["kid"] != kid || set.Keys[0]["alg"] != "EdDSA" {
+		t.Fatalf("jwks = %+v", set)
 	}
 }
 

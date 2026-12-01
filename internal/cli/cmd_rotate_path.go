@@ -52,6 +52,10 @@ func cmdRotatePath(args []string) {
 		if err == errSamePath {
 			continue
 		}
+		// The issuer is inside the signed token, so it is signed again.
+		if err == nil && bait.Type(c.Type) == bait.TypeKeycloak {
+			content = bait.KeycloakConfig(newBase+"/"+c.ID, c.ID, c.PlantedAt)
+		}
 		if err == nil && c.Mode == manifest.ModeRepo {
 			var ref string
 			if ref, err = bait.ReplaceRepo(*c, content); err == nil {

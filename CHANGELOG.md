@@ -12,6 +12,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ### Added
 - `git-credentials` canary: a credentialed URL in `~/.git-credentials` that fires when a secret scanner such as TruffleHog tests it, so a credential-harvesting worm trips it without using it. Opt-in (`--all`, `--select`, `plant --type git-credentials`).
 - `git-history` canary: a new local repository whose deleted commit holds the same kind of URL, for agents and scanners that read history. Needs Git; opt-in.
+- `keycloak` canary: a Keycloak admin CLI session in `~/.keycloak/kcadm.config` whose signed access token fires when a JWT scanner such as TruffleHog verifies it. Receivers serve the issuer's OIDC discovery document and keys. Opt-in.
 - `snare rotate --path` moves canaries to a new random callback path in place, keeping their tokens.
 
 ### Changed

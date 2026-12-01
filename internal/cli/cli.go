@@ -38,7 +38,8 @@ func reliability(t string) string {
 		bait.TypeGCP,        // token_uri fires on GCP SDK auth (needs explicit file load)
 		bait.TypePyPIUpload, // named repository fires on explicit publishing use
 		bait.TypeGitCreds,   // URL scanners and git fetch the credentialed URL
-		bait.TypeGitHistory: // history scanners verify it; agents mining old commits use it
+		bait.TypeGitHistory, // history scanners verify it; agents mining old commits use it
+		bait.TypeKeycloak:   // JWT scanners verify it through OIDC discovery; kcadm calls the server
 		return "high"
 	default:
 		return "medium"
@@ -186,7 +187,7 @@ Flags (prove):
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload,
-                               git-credentials, git-history
+                               git-credentials, git-history, keycloak
   --all                        plant all canary types
   --dry-run                    show what would be planted without writing anything
 
@@ -276,7 +277,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 	// Scanner-trap URLs carry no label: URL scanners cut a path at the first
 	// character outside [\w/], and the hostname label would name the machine.
 	idLabel := label
-	if bt == bait.TypeGitCreds || bt == bait.TypeGitHistory {
+	if bt == bait.TypeGitCreds || bt == bait.TypeGitHistory || bt == bait.TypeKeycloak {
 		idLabel = ""
 	}
 	tokenID, err := token.NewID(idLabel)

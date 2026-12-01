@@ -45,6 +45,7 @@ var allSelectEntries = []selectEntry{
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
 	{bait.TypeGitCreds, "high", "~/.git-credentials (scanner-verified URL)"},
 	{bait.TypeGitHistory, "high", "~/src/<name> (credential in a deleted commit)"},
+	{bait.TypeKeycloak, "high", "~/.keycloak/kcadm.config (scanner-verified JWT)"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
