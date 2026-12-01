@@ -63,7 +63,7 @@ function setup(limits) {
 }
 
 async function seed(store, id = "device_a", token = TOKEN) {
-  if (!await store.getDevice(id)) await store.createDevice(id, "hash_a", NOW);
+  if (!await store.getDevice(id)) await store.createDevice(id, "hash_a", NOW - 30 * DAY);
   expect(await store.registerToken(token, { device_id: id, webhook_url: "https://example.com/secret-hook", registered_at: new Date(NOW).toISOString() })).toBe("registered");
 }
 
@@ -152,6 +152,36 @@ describe("event admission and evidence", () => {
     expect(results.filter(Boolean)).toHaveLength(4);
     expect(db.count("events")).toBe(4);
     expect(db.sqlite.prepare("SELECT MAX(n) AS n FROM (SELECT COUNT(*) AS n FROM events GROUP BY device_id)").get().n).toBeLessThanOrEqual(3);
+  });
+
+  it("keeps new devices in their own daily pool so throwaway enrollments cannot spend established capacity", async () => {
+    const { db, store } = setup({ dailyEvents: 3, dailyEventsPerDevice: 2, dailyEventsNewDevices: 2 });
+    await seed(store);
+    for (let i = 0; i < 3; i++) {
+      await store.createDevice(`fresh_${i}`, "hash", NOW - DAY);
+      await store.registerToken(`fresh_token_${i}`, { device_id: `fresh_${i}`, webhook_url: "" });
+    }
+    const fresh = [];
+    for (let i = 0; i < 3; i++) fresh.push(await store.saveEvent(event({ token: `fresh_token_${i}`, device_id: `fresh_${i}` })));
+    expect(fresh).toEqual([true, true, false]);
+    expect(await store.saveEvent(event())).toBe(true);
+    expect(await store.saveEvent(event())).toBe(true);
+    expect(db.count("events")).toBe(4);
+    vi.setSystemTime(NOW + DAY);
+    expect(await store.saveEvent(event({ token: "fresh_token_2", device_id: "fresh_2" }))).toBe(true);
+  });
+
+  it("removes month-old devices that never registered a token on the day's first cleanup", async () => {
+    const { db, store } = setup();
+    await seed(store);
+    await store.createDevice("stale", "hash", NOW - 31 * DAY);
+    await store.createDevice("recent", "hash", NOW - 29 * DAY);
+    const midnight = Math.floor(NOW / DAY) * DAY;
+    await store.cleanup(midnight + 600_000);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM devices").get().n).toBe(3);
+    await store.cleanup(midnight + 60_000);
+    expect(db.sqlite.prepare("SELECT device_id FROM devices ORDER BY device_id").all().map(r => r.device_id)).toEqual(["device_a", "recent"]);
+    expect(await store.createDevice("next", "hash", NOW)).toBe(true);
   });
 
   it("uses admission day instead of supplied event time, and resets daily allowance at UTC midnight", async () => {
@@ -349,6 +379,11 @@ describe("durable delivery leases and budgets", () => {
 });
 
 describe("STORE_LIMITS configuration", () => {
+  it("keeps an older dailyEventsPerDevice override valid by widening the new-device pool", () => {
+    const limits = storeLimits({ STORE_LIMITS: JSON.stringify({ dailyEventsPerDevice: 400, dailyEvents: 1000 }) });
+    expect(limits.dailyEventsNewDevices).toBe(400);
+  });
+
   it("validates overrides once and rejects unknown keys, ranges and inverted nesting", () => {
     expect(storeLimits({})).toEqual(DEFAULT_STORE_LIMITS);
     expect(storeLimits({ STORE_LIMITS: "{\"maxDevices\":50000,\"retentionDays\":30}" })).toMatchObject({ maxDevices: 50000, retentionDays: 30 });

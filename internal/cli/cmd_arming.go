@@ -204,7 +204,7 @@ Use --all to arm every canary type, or --select to pick interactively.
 Flags:
   --webhook <url>    webhook URL (Discord, Slack, Telegram, or custom JSON endpoint)
                      also: SNARE_WEBHOOK env var, which keeps it out of process lists
-  --label <name>     name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
+  --label <name>     name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
   --all              plant all canary types
   --select           interactive checklist to pick which canaries to arm
   --dry-run          show what would be planted without writing anything
@@ -238,14 +238,6 @@ Naming tip:
 	dryRun := hasFlag(args, "--dry-run")
 	armAll := hasFlag(args, "--all")
 	armSelect := hasFlag(args, "--select")
-
-	if label == "" {
-		if h, err := os.Hostname(); err == nil {
-			label = normalizeAutoLabel(h)
-		} else {
-			label = "dev"
-		}
-	}
 
 	// Step 1: Initialize (or reuse existing config)
 	// Dry-run skips config writes entirely

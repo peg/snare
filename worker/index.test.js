@@ -573,6 +573,7 @@ describe("callback registration boundary", () => {
     for (const installPath of ["c", "k3vq7z2m"]) {
       const callback = await worker.fetch(new Request(`https://edge.example.net/${installPath}/tok_neutral0001/ssh`), env, ctx);
       expect(callback.headers.get("content-type")).toBe("image/gif");
+      expect(new Uint8Array(await callback.arrayBuffer())).toHaveLength(37);
     }
     expect((await worker.fetch(new Request("https://snare.sh/health"), env, ctx)).status).toBe(200);
   });

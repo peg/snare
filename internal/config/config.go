@@ -222,24 +222,40 @@ func NewCallbackPath() (string, error) {
 	return string(out), nil
 }
 
-// ProbeCallbackBase checks that the receiver answers a callback under base
-// directly. The probe token is unregistered, so it raises no alert.
+// ProbeCallbackBase checks that the callback host routes base like /c by
+// sending one unregistered token to both. Receivers answer unknown tokens
+// alike on any path; a proxy that forwards only /c, or an older receiver,
+// answers the two differently. Unregistered tokens raise no alert.
 func ProbeCallbackBase(base string) error {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return err
 	}
-	client := *httpClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Get(base + "/" + hex.EncodeToString(b))
+	token := hex.EncodeToString(b)
+	code, body, err := probeAnswer(base + "/" + token)
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	cCode, cBody, err := probeAnswer(ParentBase(base) + "/c/" + token)
+	if err != nil {
+		return err
+	}
+	if code != cCode || body != cBody {
+		return fmt.Errorf("HTTP %d, but /c answered HTTP %d", code, cCode)
 	}
 	return nil
+}
+
+func probeAnswer(u string) (int, string, error) {
+	client := *httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(u)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return resp.StatusCode, string(body), nil
 }
 
 // WithRandomPath appends a new random path to a callback base that has none.
