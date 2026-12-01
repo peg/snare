@@ -117,6 +117,10 @@ func fakeManagedEnrollment(t *testing.T) {
 	var n int
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/api/devices") {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
 		mu.Lock()
 		n++
 		id := fmt.Sprintf("dev-fake-%d", n)
@@ -287,6 +291,10 @@ func TestInit(t *testing.T) {
 	t.Run("falls back to /c when the receiver does not answer a random path", func(t *testing.T) {
 		setupHome(t)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/c/") {
+				_, _ = w.Write([]byte("GIF89a"))
+				return
+			}
 			if r.URL.Path != "/api/devices" {
 				http.NotFound(w, r)
 				return
@@ -647,5 +655,35 @@ func TestCallbackPaths(t *testing.T) {
 	}
 	if got, _ := WithRandomPath("https://x.example"); !regexp.MustCompile(`^https://x\.example/[a-z2-7]{8,11}$`).MatchString(got) {
 		t.Fatalf("WithRandomPath(origin) = %q", got)
+	}
+}
+
+func TestProbeCallbackBaseComparesWithC(t *testing.T) {
+	for name, c := range map[string]struct {
+		handler http.HandlerFunc
+		ok      bool
+	}{
+		"receiver answers unknown tokens alike": {func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", 404) }, true},
+		"proxy forwards only /c": {func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/c/") {
+				http.Error(w, "not found", 404)
+				return
+			}
+			w.WriteHeader(404)
+		}, false},
+		"older receiver": {func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/c/") {
+				w.Write([]byte("GIF89a"))
+				return
+			}
+			http.NotFound(w, r)
+		}, false},
+	} {
+		srv := httptest.NewServer(c.handler)
+		err := ProbeCallbackBase(srv.URL + "/k3vq7z2m")
+		srv.Close()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

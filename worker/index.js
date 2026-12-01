@@ -959,21 +959,20 @@ function awsDenied(request) {
 }
 const AWS_DENIED = "The security token included in the request is invalid.";
 
+const PIXEL = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+  0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+  0x02, 0x02, 0x44, 0x01, 0x00, 0x3b]);
+
 function gif() {
-  // 1x1 transparent GIF — smallest valid response
-  return new Response(
-    "\x47\x49\x46\x38\x39\x61\x01\x00\x01\x00\x00\x00\x00\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b",
-    {
-      status: 200,
-      headers: {
-        "content-type": "image/gif",
-        "cache-control": "no-store, max-age=0",
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "no-referrer",
-        "cross-origin-resource-policy": "cross-origin",
-      },
-    }
-  );
+  return new Response(PIXEL, {
+    headers: {
+      "content-type": "image/gif",
+      "cache-control": "no-store, max-age=0",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "cross-origin-resource-policy": "cross-origin",
+    },
+  });
 }
 
 function json(body, status = 200) {
