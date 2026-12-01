@@ -37,7 +37,8 @@ func reliability(t string) string {
 	case bait.TypeAWS, // endpoint_url fires on any AWS SDK call with that profile
 		bait.TypeGCP,        // token_uri fires on GCP SDK auth (needs explicit file load)
 		bait.TypePyPIUpload, // named repository fires on explicit publishing use
-		bait.TypeGitCreds:   // URL scanners and git fetch the credentialed URL
+		bait.TypeGitCreds,   // URL scanners and git fetch the credentialed URL
+		bait.TypeGitHistory: // history scanners verify it; agents mining old commits use it
 		return "high"
 	default:
 		return "medium"
@@ -185,7 +186,7 @@ Flags (prove):
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
   --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload,
-                               git-credentials
+                               git-credentials, git-history
   --all                        plant all canary types
   --dry-run                    show what would be planted without writing anything
 
@@ -275,7 +276,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 	// Scanner-trap URLs carry no label: URL scanners cut a path at the first
 	// character outside [\w/], and the hostname label would name the machine.
 	idLabel := label
-	if bt == bait.TypeGitCreds {
+	if bt == bait.TypeGitCreds || bt == bait.TypeGitHistory {
 		idLabel = ""
 	}
 	tokenID, err := token.NewID(idLabel)
@@ -295,6 +296,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 		CallbackURL:        callbackURL,
 		CallbackURLNoProto: callbackNoProto,
 		Label:              label,
+		PlantedAt:          time.Now().UTC().Truncate(time.Second),
 	}
 
 	switch bt {
@@ -401,7 +403,7 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			return p, err
 		}
 
-	case bait.TypeGitCreds:
+	case bait.TypeGitCreds, bait.TypeGitHistory:
 		p.FakeToken, err = token.NewHexToken()
 		if err != nil {
 			return p, err

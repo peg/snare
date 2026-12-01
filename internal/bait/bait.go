@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/peg/snare/internal/manifest"
 	"github.com/peg/snare/internal/state"
@@ -32,6 +33,7 @@ const (
 	TypeAWSProc    Type = "awsproc"
 	TypeGit        Type = "git"
 	TypeGitCreds   Type = "git-credentials"
+	TypeGitHistory Type = "git-history"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
@@ -61,6 +63,7 @@ type Params struct {
 	FakeProjID     string
 	FakePrivateKey string // PEM-encoded RSA private key, generated per plant
 	ProfileName    string // e.g. "prod-us-east-1-legacy"
+	PlantedAt      time.Time
 	Decor
 }
 
@@ -72,6 +75,7 @@ type PlacedFile struct {
 	Mode    manifest.Mode
 	TokenID string
 	Content string // exact bytes written — store in manifest immediately
+	Ref     string // ModeRepo only
 }
 
 // Plant generates bait content and writes it to the target path.
@@ -102,6 +106,9 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		return nil, fmt.Errorf("rendering template: %w", err)
 	}
 	content := buf.String()
+	if t == TypeGitHistory {
+		return plantRepo(params, targetPath, content, dryRun, silent)
+	}
 
 	// Determine mode: does the file already exist?
 	_, statErr := os.Stat(targetPath)
@@ -203,6 +210,8 @@ func Remove(c manifest.Canary, force bool, dryRun bool) error {
 		return removeNewFile(c, force, dryRun)
 	case manifest.ModeAppend:
 		return removeAppended(c, force, dryRun)
+	case manifest.ModeRepo:
+		return removeRepo(c, dryRun)
 	default:
 		return fmt.Errorf("unknown mode %q for canary %s", c.Mode, c.ID)
 	}
@@ -342,6 +351,8 @@ func Replace(c manifest.Canary, newContent string) error {
 			return writeAtomic(c.Path, newContent, info.Mode())
 		}
 		return fmt.Errorf("%s: content has changed since planting (hash mismatch)", c.Path)
+	case manifest.ModeRepo:
+		return errors.New("use ReplaceRepo for repository canaries")
 	default:
 		return fmt.Errorf("unknown mode %q for canary %s", c.Mode, c.ID)
 	}
@@ -536,6 +547,8 @@ func DefaultPaths(t Type) ([]string, error) {
 		return []string{filepath.Join(home, ".gitconfig")}, nil
 	case TypeGitCreds:
 		return []string{filepath.Join(home, ".git-credentials")}, nil
+	case TypeGitHistory:
+		return historyRepoPaths(home), nil
 	default:
 		return nil, fmt.Errorf("no default paths for type %s", t)
 	}
@@ -818,5 +831,14 @@ credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{h
 	// that detector cuts the URL at the first other character.
 	TypeGitCreds: template.Must(template.New("git-credentials").Funcs(template.FuncMap{"userinfo": withUserinfo}).Parse(
 		`{{userinfo .CallbackURL .Account .FakeToken}}
+`)),
+
+	// GitHistory: the deploy env file committed and later deleted in the
+	// history canary's repository (see repo.go). It carries the same
+	// scanner-verified URL as git-credentials.
+	TypeGitHistory: template.Must(template.New("git-history").Funcs(template.FuncMap{"userinfo": withUserinfo}).Parse(
+		`DEPLOY_ENV=production
+DEPLOY_USER={{.Account}}
+DEPLOY_REMOTE={{userinfo .CallbackURL .Account .FakeToken}}
 `)),
 }

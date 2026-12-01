@@ -111,6 +111,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `gcp` | `~/.config/gcloud/sa-*.json` | `token_uri` redirect | GCP OAuth token refresh | High |
 | `pypi-upload` | `~/.pypirc` or inert backup | named upload repository | Explicit internal-repository upload | High |
 | `git-credentials` | `~/.git-credentials` | credentialed callback URL | Secret-scanner verification or a fetch | High |
+| `git-history` | new local repository | credentialed URL in a deleted commit | History scan verification or use | High |
 
 **Precision reliability** = callback is wired into SDK/OS credential plumbing and requires active attempted use of the planted fake profile, host, or context.
 

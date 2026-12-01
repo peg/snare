@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/config"
@@ -45,6 +44,7 @@ var allSelectEntries = []selectEntry{
 	{bait.TypeGCP, "high", "~/.config/gcloud/sa-*.json (token_uri)"},
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
 	{bait.TypeGitCreds, "high", "~/.git-credentials (scanner-verified URL)"},
+	{bait.TypeGitHistory, "high", "~/src/<name> (credential in a deleted commit)"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.
@@ -423,7 +423,8 @@ Naming tip:
 				Mode:        preview.Mode,
 				Content:     preview.Content,
 				ContentHash: manifest.HashContent(preview.Content),
-				PlantedAt:   time.Now(),
+				Ref:         preview.Ref,
+				PlantedAt:   params.PlantedAt,
 			}
 			if err := m.AddPending(c); err != nil {
 				fmt.Fprintf(os.Stderr, "    ✗ %-12s manifest: %v\n", bt, err)
@@ -543,6 +544,9 @@ Naming tip:
 }
 
 func restoreCanary(c manifest.Canary) error {
+	if c.Mode == manifest.ModeRepo {
+		return bait.RestoreRepo(c)
+	}
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o700); err != nil {
 		return err
 	}

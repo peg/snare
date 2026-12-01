@@ -72,6 +72,16 @@ func ScanManifest(m *manifest.Manifest) []ScanResult {
 	results := make([]ScanResult, 0, len(active))
 	for _, c := range active {
 		r := ScanResult{Canary: c}
+		if c.Mode == manifest.ModeRepo {
+			r.Status = ScanOK
+			if missing, err := bait.RepoState(c); missing {
+				r.Status, r.Detail = ScanMissing, "repository not found"
+			} else if err != nil {
+				r.Status, r.Detail = ScanModified, err.Error()
+			}
+			results = append(results, r)
+			continue
+		}
 		data, err := os.ReadFile(c.Path)
 		if err != nil {
 			r.Status = ScanMissing

@@ -143,8 +143,11 @@ The rest are opt-in, with `snare arm --select`, `--all` or `snare plant --type <
 | `gcp` | `~/.config/gcloud/sa-*.json` | Something explicitly loads the service-account file and google-auth refreshes via `token_uri` | High |
 | `pypi-upload` | `~/.pypirc` or an inert backup | A publisher uploads to the named internal repository | High |
 | `git-credentials` | `~/.git-credentials` | A secret scanner such as TruffleHog tests the stored URL, or something fetches it | High |
+| `git-history` | A new local repository such as `~/src/deploy-tools` | Something reads the repository's history (`git log -p`, `trufflehog git`) and tests or uses the deploy URL a deleted commit left behind | High |
 
 **High** canaries fire on active use by anyone: a person, a compromised agent or a scanner.
+
+`git-history` needs Git. It builds a three-commit repository with no remote; teardown deletes it only while it is exactly as planted, so commit nothing to it.
 
 Which client behavior each type relies on, and how it was proven, is in [Detection contracts](docs/detection-contracts.md). `azure`, `docker`, `github`, `stripe`, `generic`, `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` were retired because they relied on unsupported or unusual client behavior, or fired during normal work. Existing instances keep alerting and stay visible and removable.
 
@@ -190,7 +193,7 @@ snare disarm                 # remove all canaries (keep config)
 More:
 
 ```sh
-snare arm --select | --all   # pick canaries, or plant all 9 types
+snare arm --select | --all   # pick canaries, or plant all 10 types
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)

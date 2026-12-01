@@ -24,11 +24,12 @@ var decorPools = map[Type]decorPool{
 		comments: []string{"", "{name} — jump host, do not remove", "prod access via bastion", "legacy bastion, decommission pending", "added by onboarding"},
 		accounts: []string{"deploy", "ops", "admin", "ubuntu", "ec2-user"},
 	},
-	TypeK8s:      {accounts: []string{"deploy", "admin", "ci", "ops"}},
-	TypeNPM:      {comments: []string{"", "{name} packages", "private registry", "internal scope"}},
-	TypeGCP:      {accounts: []string{"deploy-svc", "ci-runner", "backup-svc", "terraform", "data-sync"}},
-	TypeGit:      {accounts: []string{"deploy-bot", "ci-bot", "release-bot", "build-svc"}},
-	TypeGitCreds: {accounts: []string{"deploy-bot", "ci-bot", "svc-backup", "jenkins", "release"}},
+	TypeK8s:        {accounts: []string{"deploy", "admin", "ci", "ops"}},
+	TypeNPM:        {comments: []string{"", "{name} packages", "private registry", "internal scope"}},
+	TypeGCP:        {accounts: []string{"deploy-svc", "ci-runner", "backup-svc", "terraform", "data-sync"}},
+	TypeGit:        {accounts: []string{"deploy-bot", "ci-bot", "release-bot", "build-svc"}},
+	TypeGitHistory: {accounts: []string{"deploy-bot", "ci-bot", "svc-deploy", "jenkins", "release"}},
+	TypeGitCreds:   {accounts: []string{"deploy-bot", "ci-bot", "svc-backup", "jenkins", "release"}},
 }
 
 // NewDecor picks a random Decor for t. name fills {name} placeholders.

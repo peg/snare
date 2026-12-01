@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/peg/snare/internal/bait"
 	"github.com/peg/snare/internal/config"
@@ -24,6 +23,7 @@ var allCanaryTypes = []bait.Type{
 	bait.TypeGCP,
 	bait.TypePyPIUpload,
 	bait.TypeGitCreds,
+	bait.TypeGitHistory,
 }
 
 // retiredCanaryTypes remain recognizable so existing manifests can be
@@ -130,7 +130,8 @@ func plantOne(bt bait.Type, label string, cfg *config.Config, m *manifest.Manife
 			Mode:        preview.Mode,
 			Content:     preview.Content,
 			ContentHash: manifest.HashContent(preview.Content),
-			PlantedAt:   time.Now(),
+			Ref:         preview.Ref,
+			PlantedAt:   params.PlantedAt,
 		}
 		if err := m.AddPending(c); err != nil {
 			fmt.Fprintf(os.Stderr, "  ✗ manifest write failed, skipping %s: %v\n", path, err)

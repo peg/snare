@@ -40,6 +40,7 @@ type Mode string
 const (
 	ModeAppend  Mode = "append"  // appended to an existing file (e.g. ~/.aws/credentials)
 	ModeNewFile Mode = "newfile" // created as a new file (e.g. GCP JSON, .env)
+	ModeRepo    Mode = "repo"    // a Git repository with the canary in its history
 )
 
 // Canary represents a single planted canary artifact.
@@ -51,6 +52,7 @@ type Canary struct {
 	Mode           Mode       `json:"mode"`            // "append" or "newfile"
 	Content        string     `json:"content"`         // exact bytes written to disk
 	ContentHash    string     `json:"content_hash"`    // SHA-256 of Content — used for teardown verification
+	Ref            string     `json:"ref,omitempty"`   // ModeRepo: HEAD commit as planted
 	PlantedAt      time.Time  `json:"planted_at"`
 	LastSeen       *time.Time `json:"last_seen,omitempty"` // populated via snare.sh API on snare status
 	Active         bool       `json:"active"`
