@@ -31,7 +31,7 @@ source_profile = prod-admin-source
 region = us-east-1
 
 [profile prod-admin-source]
-credential_process = sh -c 'r=$(curl -sf "https://<callback-host>/<path>/<token>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
+credential_process = sh -c 'r=$(curl -sf "<callback-url>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
 ```
 
 It reads like an ordinary assume-role chain. Profile names and comments vary per install. On Windows the hook is a plain `curl.exe` call that returns no credentials, so the AWS client fails right after the callback.
@@ -167,7 +167,7 @@ notification delivery runs independently and may retry
 
 The callback runs before the AWS operation. That is a detection opportunity, not a promise that the alert lands before the operation fails.
 
-If egress blocks the callback, the hook still returns synthetic credentials but Snare sees nothing. Using those raw keys against real AWS later does not trigger Snare; a later alert needs the callback-bearing config to travel with them and run.
+If egress blocks the callback, the hook still returns synthetic credentials but Snare sees nothing. Using those raw keys against real AWS later does not trigger Snare; a later alert needs the callback-bearing config to travel with them and run. On Windows the hook returns no credentials, so the client fails with a credential error either way.
 
 ### mcp
 
