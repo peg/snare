@@ -2,6 +2,11 @@ import { validateDeliveryMessage } from "./delivery.js";
 
 const DAY = 86_400_000;
 const DELIVERY_MAX_AGE = DAY;
+// Devices this young draw on their own small daily pool, so enrolling
+// throwaway devices cannot spend the allowance that established users rely on.
+const NEW_DEVICE_AGE = 7 * DAY;
+const UNUSED_DEVICE_AGE = 30 * DAY;
+const CRON_INTERVAL = 300_000;
 const TERMINAL = new Set(["delivered", "failed", "cancelled"]);
 
 export const DEFAULT_STORE_LIMITS = Object.freeze({
@@ -12,6 +17,7 @@ export const DEFAULT_STORE_LIMITS = Object.freeze({
   maxTokenRecordsPerDevice: 2000,
   dailyEvents: 1000,
   dailyEventsPerDevice: 50,
+  dailyEventsNewDevices: 200,
   dailySuppressedEvents: 250,
   dailySuppressedEventsPerDevice: 10,
   retainedEvents: 10000,
@@ -26,6 +32,7 @@ export const DEFAULT_STORE_LIMITS = Object.freeze({
 const NESTED_LIMITS = [
   ["maxTokensPerDevice", "maxTokens"], ["maxTokens", "maxTokenRecords"],
   ["maxTokenRecordsPerDevice", "maxTokenRecords"], ["dailyEventsPerDevice", "dailyEvents"],
+  ["dailyEventsPerDevice", "dailyEventsNewDevices"],
   ["dailySuppressedEvents", "dailyEvents"], ["dailySuppressedEventsPerDevice", "dailySuppressedEvents"],
   ["dailySuppressedEventsPerDevice", "dailyEventsPerDevice"], ["maxDestinationsPerEvent", "maxDeliveryRows"],
   ["retainedEventsPerDevice", "retainedEvents"], ["dailyAttemptsPerDevice", "dailyAttempts"],
@@ -33,8 +40,10 @@ const NESTED_LIMITS = [
 
 function validateLimits(limits) {
   if (validated.has(limits)) return limits;
+  // An older override may raise dailyEventsPerDevice above the new-device pool's default.
+  const unset = { dailyEventsNewDevices: Math.max(DEFAULT_STORE_LIMITS.dailyEventsNewDevices, Number(limits.dailyEventsPerDevice) || 0) };
   const result = Object.fromEntries(Object.entries(DEFAULT_STORE_LIMITS).map(([key, fallback]) => [
-    key, integer(limits[key] ?? fallback, 1, key === "retentionDays" ? 30 : fallback * 10, key),
+    key, integer(limits[key] ?? unset[key] ?? fallback, 1, key === "retentionDays" ? 30 : fallback * 10, key),
   ]));
   validated.add(limits = Object.freeze(result));
   return limits;
@@ -186,6 +195,7 @@ export class D1Store {
     const revision = integer(event.token_revision, 1, Number.MAX_SAFE_INTEGER, "token revision");
     const now = Date.now();
     const day = Math.floor(now / DAY);
+    const young = now - NEW_DEVICE_AGE;
     const nonce = crypto.randomUUID();
     const suppressed = event.notification_suppressed ? 1 : 0;
     const l = this.limits;
@@ -203,7 +213,8 @@ export class D1Store {
       admission_day, admission_id, proof_id, suppressed, token_revision, event_json)
       SELECT ?, token, device_id, ?, ?, ?, ?, ?, ?, revision, ? FROM tokens
       WHERE token = ? AND device_id = ? AND revoked = 0 AND revision = ?
-      AND ${count("'events'", "?")} < ?
+      AND (SELECT CASE WHEN created_at > ? THEN ${count("'events_new'", "?")} < ?
+        ELSE ${count("'events'", "?")} - ${count("'events_new'", "?")} < ? END FROM devices WHERE device_id = ?)
       AND (SELECT COUNT(*) FROM events WHERE device_id = ? AND admission_day = ?) < ?
       AND (? = 0 OR (${count("'suppressed'", "?")} < ?
         AND (SELECT COUNT(*) FROM events WHERE device_id = ? AND suppressed = 1 AND admission_day = ?) < ?))
@@ -211,9 +222,11 @@ export class D1Store {
       AND ${count("'deliveries'")} + ? <= ?
       ON CONFLICT(event_id) DO NOTHING`, id, milliseconds(event.timestamp), now, day, nonce,
     event.proof_id == null ? null : text(event.proof_id, 128, "proof id"), suppressed, json(event), token, owner, revision,
-    day, l.dailyEvents, owner, day, l.dailyEventsPerDevice, suppressed, day, l.dailySuppressedEvents,
+    young, day, l.dailyEventsNewDevices, day, day, l.dailyEvents, owner, owner, day, l.dailyEventsPerDevice, suppressed, day, l.dailySuppressedEvents,
     owner, day, l.dailySuppressedEventsPerDevice, l.retainedEvents, owner, l.retainedEventsPerDevice,
-    deliveryMessages.length, l.maxDeliveryRows)];
+    deliveryMessages.length, l.maxDeliveryRows),
+    this.statement(`INSERT INTO counts(name, day, n) SELECT 'events_new', ?, 1 FROM events JOIN devices USING (device_id)
+      WHERE event_id = ? AND admission_id = ? AND created_at > ? ON CONFLICT(name, day) DO UPDATE SET n = n + 1`, day, id, nonce, young)];
     for (const message of deliveryMessages) {
       statements.push(this.statement(`INSERT INTO deliveries(delivery_id, event_id, token, device_id, token_revision,
         destination_id, message_json, created_at, next_attempt_at)
@@ -358,7 +371,11 @@ export class D1Store {
       this.statement(`DELETE FROM deliveries WHERE delivery_id IN (SELECT delivery_id FROM deliveries
         WHERE created_at < ? AND state IN ('delivered', 'failed', 'cancelled') ORDER BY created_at LIMIT 100)`, cutoff),
       this.statement("DELETE FROM delivery_attempts WHERE attempt_id IN (SELECT attempt_id FROM delivery_attempts WHERE admitted_at < ? ORDER BY admitted_at LIMIT 100)", cutoff),
-      this.statement("DELETE FROM counts WHERE n = 0 AND day < ?", Math.floor(now / DAY)),
+      this.statement("DELETE FROM counts WHERE (n = 0 OR name = 'events_new') AND day < ?", Math.floor(now / DAY)),
+      // Enrollments that never registered a token hold device capacity forever.
+      // The scan reads the whole devices table, so it runs on the day's first cron.
+      ...(now % DAY < CRON_INTERVAL ? [this.statement(`DELETE FROM devices WHERE device_id IN (SELECT device_id FROM devices d
+        WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.device_id = d.device_id) LIMIT 1000)`, now - UNUSED_DEVICE_AGE)] : []),
     ]);
   }
 }

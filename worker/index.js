@@ -205,11 +205,12 @@ export default {
     }
   },
   async queue(batch, env) { await consumeQueue(batch, env, { resolveWebhooks, forwardAlert }); },
-  async scheduled(_controller, env, ctx) {
+  async scheduled(controller, env, ctx) {
     if (!env.SNARE_DB) return;
     ctx.waitUntil((async () => {
       await dispatchOutbox(env, { resolveWebhooks, forwardAlert });
-      await storeFor(env).cleanup(Date.now());
+      // The scheduled time, not the clock after dispatch, picks the day's device cleanup run.
+      await storeFor(env).cleanup(controller.scheduledTime ?? Date.now());
     })());
   },
 };
@@ -368,6 +369,7 @@ async function processAlert(token, metadata, env, ctx) {
     const messages = suppression ? [] : await Promise.all(webhooks.map(url =>
       createDeliveryMessage(url, event, meta, { tokenRevision: revision })));
     const admitted = await storeFor(env).saveEvent(event, messages);
+    if (!admitted) console.error("EVENT_ADMISSION_LIMITED");
     if (!admitted) throw new PolicyError(429, "event_admission_limited", "event admission limit reached or registration changed", 60);
     if (messages.length) ctx.waitUntil(dispatchOutbox(env, { resolveWebhooks, forwardAlert }).catch(() => console.error("DELIVERY_DISPATCH_FAILED")));
     return;
