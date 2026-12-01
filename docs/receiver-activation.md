@@ -1,9 +1,8 @@
 # Receiver activation and migration
 
-This maintenance change adds an optional D1 receiver backend. It does not
-provision Cloudflare resources, change a subscription, or migrate the managed
-service automatically. `worker/wrangler.jsonc` remains the current KV deployment;
-`worker/wrangler.d1.example.jsonc` is a separate closed-enrollment example.
+`worker/wrangler.jsonc` deploys the D1 receiver. `worker/wrangler.d1.example.jsonc`
+is a closed-enrollment example for your own account. Both fit the Cloudflare
+free plan; see [Free plan headroom](#free-plan-headroom).
 
 ## Default admission bounds
 
@@ -31,7 +30,7 @@ Global totals live in a trigger-maintained `counts` table, so an admission check
 reads a few rows regardless of how many devices, tokens or events are stored.
 Writes are the cost to watch: an admitted event, a delivery and each attempt
 write roughly 10 to 15 rows including indexes and counters, and retention
-deletes cost about the same again. Keep `dailyEvents` and `dailyAttempts` low
+deletes add about 10 more per event (see [Free plan headroom](#free-plan-headroom)). Keep `dailyEvents` and `dailyAttempts` low
 enough that their worst case fits your D1 plan's daily write quota, and confirm
 with staging metrics.
 
@@ -47,8 +46,8 @@ Preview, scanner, probe and coalesced observations share a smaller subset of the
 daily allowance, preserving some capacity for activity. These classifications
 are forgeable hints; they cannot reserve capacity against every attacker.
 
-Unknown callbacks create no state. Denied requests still consume Worker
-invocations and database reads. Native source limiters and edge rules can reduce
+Unknown callbacks and API paths create no state and read no rows. Other denied
+requests still consume Worker invocations and database reads. Native source limiters and edge rules can reduce
 this load but do not guarantee availability under a distributed flood. A known
 token flood can consume its owner's daily allowance, and devices that flood
 their own tokens can together consume the global daily allowance (with
@@ -134,6 +133,37 @@ older Worker version.
 
 snare.sh moved from KV to D1 on 2026-11-28. Its KV namespaces are no longer
 bound and are kept until 2026-12-28 for recovery only.
+
+## Free plan headroom
+
+Measured against local D1 with the checked-in schema, counting index and
+counter rows:
+
+| Operation | Rows written | Rows read |
+|---|---:|---:|
+| Enroll a device | 3 | 1 |
+| Register a canary | 5 | 10 |
+| Callback with one delivered alert | 28 | 35 |
+| Retention cleanup of that alert | 11 | 6 |
+| Cron run with nothing due (every 5 minutes) | 0 | about 40 |
+| Unknown token callback or unknown API path | 0 | 0 |
+
+The free plan allows 100,000 rows written and 5 million rows read per UTC day,
+100,000 Worker requests per day (shared with any Pages Functions on the
+account), and 5 GB of D1 storage. Idle cron costs about
+12,000 rows read a day. A new user who arms five canaries costs about 30 rows
+written, and each alert about 40. For example, a receiver with 150 new installs
+and 150 alerts a day uses about a tenth of the write quota. The default
+admission bounds above are the first ceiling a hosted receiver reaches: 25,000
+active tokens is about 5,000 devices with five canaries each. Raise them with
+`STORE_LIMITS`, within the write budget described above.
+
+When a free daily quota runs out, D1 rejects queries until 00:00 UTC and
+callbacks are not recorded. Rate limiting bindings and cron triggers are
+included in the free plan. Each free invocation is also limited to 10 ms of CPU
+and 50 subrequests, D1 queries included; the outbox batch sizes stay under
+that, but confirm CPU with staging metrics. A single self-hosted machine uses well under 1% of
+every quota.
 
 ## Hosted global webhook routing
 
