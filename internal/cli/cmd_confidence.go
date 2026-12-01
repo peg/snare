@@ -464,15 +464,6 @@ func probeTokenProofEvents(cfg *config.Config, tokenID, proofID string) tokenPro
 	return result
 }
 
-func anyOwned(probes []tokenProbeResult) bool {
-	for _, p := range probes {
-		if p.OwnedReadable {
-			return true
-		}
-	}
-	return false
-}
-
 func summarizeProbes(probes []tokenProbeResult) probeSummary {
 	sum := probeSummary{Total: len(probes)}
 	for _, p := range probes {
