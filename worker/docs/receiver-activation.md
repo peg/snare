@@ -1,7 +1,8 @@
 # Receiver activation
 
 The Worker receiver stores all state in D1 (`SNARE_DB`). Without that binding
-the API, health and callback routes return 503. `worker/wrangler.jsonc` deploys
+the API and health routes return 503; callbacks still get the decoy reply and
+are logged as `CALLBACK_DROPPED`. `worker/wrangler.jsonc` deploys
 the managed receiver and `worker/wrangler.d1.example.jsonc` is a closed-enrollment
 example for your own account. Both fit the Cloudflare free plan; see
 [Free plan headroom](#free-plan-headroom).

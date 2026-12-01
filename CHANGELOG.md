@@ -18,17 +18,21 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Receivers answer an uncredentialed TruffleHog request for a bare callback URL with a Basic-auth challenge.
 - `snare repair` and `snare sync` are now aliases of `snare arm`, which re-registers every active canary and re-enrolls a device the receiver forgot. Unlike the old repair, they also set up an uninitialized machine and plant or restore missing canaries; scripts that ran `snare sync` will now plant.
 - `snare arm` ends with one command that trips a canary for real, and `snare --help` leads with five commands.
+- Hosted receivers give devices from the last 7 days their own daily event pool, and delete devices that register no canary within 30 days; `snare arm` re-enrolls such a device.
+- `snare serve` ignores `--dashboard-token` with a warning.
 
 ### Removed
 - The `snare serve` web dashboard, its login and `--dashboard-token`. Use `snare events` or your webhook destination.
 - `snare prove --report`, `--format`, `--output`, `--redact` and `--pack`.
 - The Ansible fleet role and the enterprise, Splunk, Datadog and Sentinel guides. `SNARE_WEBHOOK` and unattended `snare arm` remain.
-- The Worker's KV storage mode and KV-to-D1 migration scripts; receivers need D1.
+- The Worker's KV storage mode and KV-to-D1 migration scripts; receivers need D1. A self-hosted Worker still on KV must migrate with the scripts in v0.7.0 before upgrading.
 - The `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` canaries can no longer be planted, and `snare prove --pack mcp` is gone. Existing ones keep alerting until removed with `snare disarm --type <type>`.
 
 ### Security
-- Snare refuses to plant or restore a canary through a symlink below the home directory, inside a git work tree, or in a home managed by yadm or vcsh, so a canary can't be committed to a dotfiles repo and leak its URL.
+- Snare refuses to plant or restore a canary through a symlink below the home directory, inside a git work tree, or in a home managed by yadm, vcsh or a bare git repo directly under home, so a canary can't be committed to a dotfiles repo and leak its URL.
 - Canaries no longer carry the hostname as their default label, and token IDs no longer carry any label.
+- Receivers answer every callback the same way, including unknown tokens and callbacks refused by limits, storage or maintenance, so the reply reveals neither registration nor dropped alerts. The callback pixel is now a valid GIF.
+- User agents and network operator names are escaped in Discord and Slack alerts, so they can't add links, markup or mentions.
 - The local manifest is encrypted, so the state folder no longer holds a readable list of canaries or copies of their fake keys. Existing manifests convert on the next run, after which older releases refuse to arm or disarm. Filesystem snapshots may still hold the old plaintext.
 - `snare scan` checks every planting spot and still lists canaries when the manifest cannot be read. `disarm --purge` and `uninstall` refuse to delete an unreadable manifest without `--force`.
 - The state folder no longer keeps a plaintext copy of each file a canary was appended to; older copies go at the next plant or teardown of that file.
@@ -36,7 +40,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ## [0.7.0] - 2026-11-29
 
 ### Added
-- [Fleet deployment](docs/fleet.md) guide and an Ansible role for arming many machines and accounts.
+- [Fleet deployment](https://github.com/peg/snare/blob/v0.7.0/docs/fleet.md) guide and an Ansible role for arming many machines and accounts.
 - `SNARE_WEBHOOK` sets the `arm` webhook, and `SNARE_VERSION` pins the release the installers fetch.
 - `snare arm` and `snare init` ask where to keep local state, offering plain folder names under the user config directory; `--state-dir` and `SNARE_HOME` set it for scripts. `snare config` and `snare status` print it.
 - `SNARE_API_BASE` and `api_base` separate the receiver API from the planted callback host; see [Callback domains](docs/custom-domain.md) for running on your own domain. Older CLIs cannot read the split config; do not downgrade after upgrading.

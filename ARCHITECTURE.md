@@ -60,7 +60,7 @@ Device IDs are server-assigned via `POST /api/devices` — clients cannot choose
 
 `{path}` is a random segment chosen per install at enrollment (`c` on older installs). Receivers accept any segment of letters and digits other than `api`, so the token alone identifies the canary and the path only keeps installs from sharing a URL shape. The callback route has **no auth** by design — SDKs and tools must hit this URL without knowing it's a canary.
 
-**Storage:** D1 (`SNARE_DB`, schema in `worker/migrations/`) holds devices, token ownership (revoked tokens keep their owner), events, the delivery outbox and attempt records, and trigger-maintained quota counters. Without `SNARE_DB` the API, health and callback routes return 503. See [receiver activation](worker/docs/receiver-activation.md) for admission bounds and retention.
+**Storage:** D1 (`SNARE_DB`, schema in `worker/migrations/`) holds devices, token ownership (revoked tokens keep their owner), events, the delivery outbox and attempt records, and trigger-maintained quota counters. Without `SNARE_DB` the API and health routes return 503; callbacks still get the decoy reply and are logged as `CALLBACK_DROPPED`. See [receiver activation](worker/docs/receiver-activation.md) for admission bounds and retention.
 
 **Event JSON fields:** `token`, `is_test`, `timestamp`, `ip`, `userAgent`, `method`, `path`, `country`, `city`, `asn`, `asnOrg`, `botScore`, `sdkHints`
 
