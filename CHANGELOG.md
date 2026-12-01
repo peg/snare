@@ -9,6 +9,13 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+### Changed
+- Receivers answer AWS CLI and SDK requests with the error AWS returns for an unknown key instead of an image.
+
+### Security
+- The local manifest is encrypted, so the state folder no longer holds a readable list of canaries or copies of their fake keys. Existing manifests convert on the next run, after which older releases refuse to arm or disarm. Filesystem snapshots may still hold the old plaintext.
+- `snare scan` checks every planting spot and still lists canaries when the manifest cannot be read. `disarm --purge` and `uninstall` refuse to delete an unreadable manifest without `--force`.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

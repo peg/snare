@@ -35,11 +35,10 @@ func cmdDisarm(args []string) {
 
 	m, err := manifest.Load()
 	if err != nil {
-		if purge {
-			// Manifest might be corrupt — just remove the state directory
+		if purge && force {
 			goto purgeDir
 		}
-		fatal(err)
+		fatal(fmt.Errorf("%w\n  Run `snare scan` to list canaries; `--purge --force` deletes the state folder without removing them", err))
 	}
 
 	{
@@ -712,7 +711,9 @@ func cmdUninstall(args []string) {
 	// Step 1: Disarm all canaries (force mode, skip confirmation)
 	m, err := manifest.Load()
 	if err != nil && !dryRun {
-		// Manifest might be corrupt — continue with purge
+		if !hasFlag(args, "--force") {
+			fatal(fmt.Errorf("%w\n  Run `snare scan` to list canaries; `--force` uninstalls without removing them", err))
+		}
 		fmt.Fprintf(os.Stderr, "  ⚠  manifest load failed: %v (continuing with cleanup)\n", err)
 	}
 

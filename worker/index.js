@@ -917,8 +917,31 @@ function decoyResponse(request, rest) {
       message: "Unauthorized", reason: "Unauthorized", code: 401 }, 401);
   }
   if (/^(?:npm|pnpm|yarn)\//i.test(ua)) return json({ error: "Unauthorized" }, 401);
+  if (AWS_CLIENT.test(ua) || /^AWS4-HMAC-SHA256 /.test(request.headers.get("authorization") || "")) return awsDenied(request);
   return gif();
 }
+
+// An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
+// query and XML services the STS-style 403.
+const AWS_CLIENT = /^(?:aws-cli|boto3|botocore)\/|^aws-sdk-/i;
+function awsDenied(request) {
+  const id = crypto.randomUUID();
+  const headers = { "x-amzn-requestid": id, "cache-control": "no-store, max-age=0", "x-content-type-options": "nosniff" };
+  if (request.headers.has("x-amz-target")) {
+    return new Response(JSON.stringify({ __type: "UnrecognizedClientException", message: AWS_DENIED }),
+      { status: 400, headers: { ...headers, "content-type": "application/x-amz-json-1.1" } });
+  }
+  return new Response(`<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>InvalidClientTokenId</Code>
+    <Message>${AWS_DENIED}</Message>
+  </Error>
+  <RequestId>${id}</RequestId>
+</ErrorResponse>
+`, { status: 403, headers: { ...headers, "content-type": "text/xml" } });
+}
+const AWS_DENIED = "The security token included in the request is invalid.";
 
 function gif() {
   // 1x1 transparent GIF — smallest valid response

@@ -23,7 +23,7 @@ A single static binary. No runtime dependencies.
 cmd/snare/main.go          entrypoint, passes version string
 internal/cli/cli.go        command routing, flag parsing, arm/disarm/rotate
 internal/bait/bait.go      template rendering, file plant/remove
-internal/manifest/         manifest.json CRUD, atomic writes
+internal/manifest/         encrypted manifest CRUD, atomic writes
 internal/config/           config.json init/load/save, device registration
 internal/state/            locates the state folder
 internal/token/            crypto/rand key generation per canary type
@@ -31,7 +31,9 @@ internal/token/            crypto/rand key generation per canary type
 
 **Local state** (a folder under the user config directory, `%LOCALAPPDATA%` on Windows, mode 0700; `snare config` prints it). Each install picks a plain name at first `snare arm` or `snare init`, or uses `--state-dir` or `SNARE_HOME`. No pointer file is kept: snare scans the config directory for a folder holding a `config.json` with a device ID and secret. On Unix that folder must be a real directory owned by the user with mode 0700; snare stops with an error if a suggested name or `~/.snare` holds snare state that fails this, or if more than one folder matches. Owner and mode checks are Unix-only. Any command, read-only ones included, moves an older `~/.snare` that holds a config there by rename, keeping `~/.snare` if the rename fails, and stops if both exist; read-only commands never create a new folder:
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
-- `manifest.json` — active canaries: path, mode, content hash, callback URL, timestamps (0600)
+- `sealed` — the manifest: each canary's path, mode, exact content and timestamps, encrypted with AES-256-GCM (0600). An older plaintext `manifest.json` is folded in on the next run and replaced by a stub that makes older binaries refuse to run.
+- `sealed.key` — the 32-byte manifest key, made on first save (0600)
+- `backups/` — pre-plant copies of files a canary was appended to, removed on teardown
 
 Nothing is stored server-side except event metadata and webhook registrations.
 
@@ -43,7 +45,7 @@ Deployed at `snare.sh`. Receives callbacks when bait is accessed.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET/POST` | `/c/{token}[/*]` | None | Canary callback — fires alert, returns 1×1 GIF |
+| `GET/POST` | `/c/{token}[/*]` | None | Canary callback — fires alert; replies like the real service for AWS, kubectl and npm clients, otherwise a 1×1 GIF |
 | `POST` | `/api/devices` | None (first-time) | Create server-assigned device ID |
 | `POST` | `/api/register` | Bearer device_secret | Register webhook + metadata for a token |
 | `POST` | `/api/revoke` | Bearer device_secret | Remove a token registration |
@@ -100,7 +102,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 
 | Type | Location | Mechanism | Trigger | Reliability |
 |------|----------|-----------|---------|-------------|
-| `awsproc` | `~/.aws/config` | `credential_process` shell command | AWS SDK credential resolution | Precision |
+| `awsproc` | `~/.aws/config` | `credential_process` callback command | AWS SDK credential resolution | Precision |
 | `ssh` | `~/.ssh/config` | `ProxyCommand curl` callback | SSH connection attempt | Precision |
 | `k8s` | `~/.kube/<name>.yaml` | kubeconfig `server` URL | Any `kubectl` call | Precision |
 | `git` | `~/.gitconfig` | scoped URL rewrite | Fake-host clone or remote lookup | Precision |
@@ -114,6 +116,8 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `openai` | `~/.env.bak` | `OPENAI_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
 | `anthropic` | `~/.env.local.bak` | `ANTHROPIC_BASE_URL` redirect | Agent reads dotenv AND honors base URL | Low |
 | `huggingface` | `~/.env.hf.bak` | `HF_INFERENCE_ENDPOINT` redirect | Agent loads dotenv and uses inference | Low |
+
+On Windows, `~` is `%USERPROFILE%`, and the `gcp`, `pypi` and `terraform` canaries use their `%APPDATA%` locations instead.
 
 **Precision reliability** = callback is wired into SDK/OS credential plumbing and requires active attempted use of the planted fake profile, host, or context.
 
@@ -133,10 +137,16 @@ source_profile = prod-admin-source
 
 # Hidden credential_process source (fires the callback)
 [profile prod-admin-source]
-credential_process = sh -c 'curl -sf https://snare.sh/c/{token} >/dev/null 2>&1; echo "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
+credential_process = sh -c 'r=$(curl -sf "<callback-url>" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"AKIA...\",\"SecretAccessKey\":\"...\"}"'
 ```
 
-**Firing timeline** for `aws s3 ls --profile prod-admin`:
+Windows has no `sh`, and AWS SDK for Go v2 corrupts quoted `credential_process` commands there ([aws/aws-sdk-go-v2#2879](https://github.com/aws/aws-sdk-go-v2/issues/2879)), so the Windows source profile calls the built-in curl by absolute path (`%SystemRoot%\System32\curl.exe`) and prints nothing:
+
+```ini
+credential_process = C:\Windows\System32\curl.exe -s -o NUL --max-time 5 <callback-url>
+```
+
+**Firing timeline** (Linux, macOS) for `aws s3 ls --profile prod-admin`:
 
 ```
 T+0.00s  AWS SDK begins credential resolution for profile prod-admin
@@ -148,9 +158,11 @@ T+0.02s  SDK receives {"Version":1,"AccessKeyId":"AKIA...","SecretAccessKey":"..
 T+0.03s  SDK attempts real AWS API call with fake creds → fails
 ```
 
+On Windows the chain stops after the callback: the SDK gets no credentials and makes no AWS call.
+
 The alert arrives **before the attacker's first API call lands on AWS**. CloudTrail-based detection would not see the credential resolution step at all.
 
-**Network-restricted behavior:** If the callback URL is unreachable (firewall, airgap), curl fails silently and the shell command still outputs the fake credential JSON. The agent receives apparently-valid credentials and continues unaware. The canary remains deceptive on restricted networks.
+**Network-restricted behavior:** If the callback URL is unreachable (firewall, airgap), curl fails silently and the shell command still outputs the fake credential JSON. The agent receives apparently-valid credentials and continues unaware. The canary remains deceptive on restricted networks. On Windows the hook prints no credentials, so the SDK fails with a credential error as soon as curl returns (up to 5 s when the callback is blocked); there the canary is not deceptive on restricted networks.
 
 **Precision mode** — `snare arm` defaults to five narrowly scoped, real-client-tested canaries:
 
@@ -257,7 +269,7 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 ## Known Limitations
 
-1. **Manifest is an attacker cheat sheet** — `manifest.json` (0600) lists every canary path and token ID. An attacker who reads this file knows which credentials are bait. Mitigation: protect the state folder with file integrity monitoring.
+1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Mitigation: protect the state folder with file integrity monitoring.
 
 2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
 

@@ -129,30 +129,10 @@ reverting to the old KV backend would abandon newer ownership and evidence.
 Rollback across the storage boundary requires a reconciled backup, not only an
 older Worker version.
 
-## Managed production cutover
+## Hosted production storage
 
-This is the record of the completed snare.sh cutover, and the procedure for
-moving your own KV deployment. Deploy a version that includes `MAINTENANCE`
-support first.
-
-1. Create an empty D1 database. Merge a commit that adds the D1 binding,
-   `STORAGE_BACKEND=d1` and `triggers.crons` (as staging) while keeping
-   `kv_namespaces`. Let staging qualify it; do not deploy production yet, and
-   deploy nothing to production until step 3 passes.
-2. Set the Worker secret `MAINTENANCE=1`. `/health` reports `maintenance: true`
-   and every API and callback request returns 503. Canary callbacks during the
-   window are not recorded, so keep it short.
-3. Run **Migrate Production Worker KV to D1** from `main`. It exports KV, copies
-   the export into the KV namespace `snare-kv-backup` under a timestamped prefix, imports into the database and fails unless the
-   imported counts match. Only counts reach the log. If it fails after the
-   import started, delete and recreate the database before retrying. The
-   backup copy is one KV write per key, and the free plan allows 1,000 KV
-   writes per UTC day across the account. Check the key count first: past that,
-   Cloudflare sends a limit email and may reject further writes that day.
-4. Deploy the qualified commit to production with `allow_config_change`.
-5. Delete the `MAINTENANCE` secret and verify `/health` reports `storage: "d1"`.
-
-Keep both KV namespaces until D1 has run cleanly for 30 days.
+snare.sh moved from KV to D1 on 2026-11-28. Its KV namespaces are no longer
+bound and are kept until 2026-12-28 for recovery only.
 
 ## Free plan headroom
 
@@ -169,7 +149,8 @@ counter rows:
 | Unknown token callback or unknown API path | 0 | 0 |
 
 The free plan allows 100,000 rows written and 5 million rows read per UTC day,
-100,000 Worker requests per day, and 5 GB of D1 storage. Idle cron costs about
+100,000 Worker requests per day (shared with any Pages Functions on the
+account), and 5 GB of D1 storage. Idle cron costs about
 12,000 rows read a day. A new user who arms five canaries costs about 30 rows
 written, and each alert about 40. For example, a receiver with 150 new installs
 and 150 alerts a day uses about a tenth of the write quota. The default

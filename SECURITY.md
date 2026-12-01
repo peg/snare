@@ -24,14 +24,14 @@ In scope:
 
 Out of scope:
 - Theoretical attacks that require physical access to the snare state folder
-- The fact that the local `manifest.json` reveals canary locations to local users (by design — see Known Limitations in ARCHITECTURE.md)
+- The fact that a local process that knows snare's format can read the state folder and find canary locations (by design — see Known Limitations in ARCHITECTURE.md)
 - Social engineering attacks against users
 
 ## Security Model
 
 **What Snare protects against:** Detection of compromised AI agents attempting credential use.
 
-**What Snare does not protect against:** An attacker with local filesystem access who can read the local `manifest.json`. The manifest intentionally stores canary locations and content for teardown purposes. Protect the manifest with file integrity monitoring if this is a concern.
+**What Snare does not protect against:** An attacker with local filesystem access who targets snare's state folder. The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Protect the state folder with file integrity monitoring if this is a concern.
 
 **Privacy guarantee:** The `/c/{token}` callback endpoint never reads, stores, or forwards request bodies. Only header-derived metadata is stored (IP, user agent, timestamp, ASN). This applies to the managed snare.sh worker. Self-hosted deployments are controlled by the operator.
 
