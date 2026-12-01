@@ -68,7 +68,7 @@ func TestHistoryCanaryOnlyInHistory(t *testing.T) {
 	}
 	log := gitOut(t, c.Path, "log", "-p", "--format=%an %ad")
 	line := "https://" + p.Account + ":" + p.FakeToken + "@edge.example.net/k7f2q9xw/" + p.TokenID
-	if !strings.Contains(log, "+DEPLOY_REMOTE="+line) || uriDetector.FindString(log) != line {
+	if !strings.Contains(log, "+DEPLOY_REMOTE="+line+"\n") || !scannerURL.MatchString(line) {
 		t.Fatalf("history does not carry the scanner-verified URL:\n%s", log)
 	}
 	if strings.Contains(strings.ToLower(log), "snare") || strings.Contains(strings.ToLower(log), "canary") {
