@@ -30,7 +30,7 @@ case "$OS" in
     ;;
 esac
 
-# SNARE_VERSION pins a release (e.g. v0.7.0); fleets should always pin.
+# SNARE_VERSION pins a release (e.g. v0.7.0); automated installs should pin.
 LATEST="${SNARE_VERSION:-}"
 if [ -z "$LATEST" ]; then
   LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \

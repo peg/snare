@@ -18,6 +18,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Receivers answer an uncredentialed TruffleHog request for a bare callback URL with a Basic-auth challenge.
 
 ### Removed
+- The Ansible fleet role and the enterprise, Splunk, Datadog and Sentinel guides. `SNARE_WEBHOOK` and unattended `snare arm` remain.
 - The `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` canaries can no longer be planted, and `snare prove --pack mcp` is gone. Existing ones keep alerting until removed with `snare disarm --type <type>`.
 
 ### Security

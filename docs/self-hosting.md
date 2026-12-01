@@ -7,7 +7,7 @@ Snare supports two self-hosting paths:
 
 For step-by-step custom-domain setup, see [Callback domains](custom-domain.md).
 
-Use self-hosting when you need a custom callback domain, network-layer control, enterprise lab isolation, custom retention, or SIEM relays that require private credentials.
+Use self-hosting when you need a custom callback domain, network-layer control, lab isolation, custom retention, or SIEM relays that require private credentials.
 
 ## Option A: Docker Compose with `snare serve`
 

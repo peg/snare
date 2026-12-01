@@ -119,7 +119,6 @@ snare arm --webhook https://discord.com/api/webhooks/YOUR/WEBHOOK
 
 Treat webhook URLs as secrets: don't commit, screenshot or share them. Change it later with `snare config set webhook <url>`.
 
-Evaluating Snare for a team or lab? Start with the [enterprise evaluation guide](docs/enterprise-evaluation.md), then wire alerts to your SIEM with the [webhook integration docs](docs/integrations/generic-webhook.md).
 
 ---
 
@@ -228,7 +227,7 @@ Each alert includes:
 
 When webhook signing is configured, alerts carry an `X-Snare-Signature` (HMAC-SHA256) header so receivers can verify the sender.
 
-See [generic webhooks](docs/integrations/generic-webhook.md), [Splunk](docs/integrations/splunk.md), [Datadog](docs/integrations/datadog.md) and [Microsoft Sentinel](docs/integrations/sentinel.md) for SIEM integration.
+See [generic webhooks](docs/integrations/generic-webhook.md) to relay alerts into a SIEM.
 
 ---
 
