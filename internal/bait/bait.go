@@ -116,6 +116,10 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		return nil, fmt.Errorf("callback URL %q has a path character outside [A-Za-z0-9_/]; URL scanners would cut it short", params.CallbackURL)
 	}
 
+	if err := CheckPlantTarget(targetPath); err != nil {
+		return nil, err
+	}
+
 	// Appending a second [distutils] block would produce an invalid .pypirc.
 	if t == TypePyPIUpload && fileExists {
 		return nil, fmt.Errorf("%s already exists — %s canary requires a new file (appending would create invalid config). Remove the existing file first or use a different path", targetPath, t)
@@ -195,6 +199,74 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		Content: content,
 	}, nil
 }
+
+// CheckPlantTarget refuses files a dotfile manager would publish: anything
+// reached through a symlink or junction below the home directory (stow and
+// similar), anything inside a git work tree, and any file in a home managed
+// by yadm, vcsh or a bare repo (git --work-tree=$HOME). A committed canary
+// leaks its callback URL.
+func CheckPlantTarget(path string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(home, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	const advice = "snare won't plant %s so the canary can't be committed; plant a different type, or move the file out of the managed tree"
+	if repo := homeDotfileRepo(home); repo != "" {
+		return fmt.Errorf("your home directory is managed by a dotfiles repo (%s); "+advice, repo, path)
+	}
+	p := home
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+			return fmt.Errorf("%s is in a git work tree (%s); "+advice, path, p, path)
+		}
+		p = filepath.Join(p, part)
+		info, err := os.Lstat(p)
+		if err != nil {
+			break
+		}
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("%s is a symlink or junction, likely into a dotfiles repo; "+advice, p, path)
+		}
+	}
+	return nil
+}
+
+func homeDotfileRepo(home string) string {
+	env := func(name, fallback string) string {
+		if v := os.Getenv(name); filepath.IsAbs(v) {
+			return v
+		}
+		return filepath.Join(home, fallback)
+	}
+	data, config := env("XDG_DATA_HOME", ".local/share"), env("XDG_CONFIG_HOME", ".config")
+	for _, repo := range []string{filepath.Join(data, "yadm", "repo.git"), filepath.Join(config, "yadm", "repo.git"),
+		filepath.Join(home, ".yadm", "repo.git"), filepath.Join(config, "vcsh", "repo.d")} {
+		if _, err := os.Stat(repo); err == nil {
+			return repo
+		}
+	}
+	entries, _ := os.ReadDir(home)
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == ".git" {
+			continue
+		}
+		dir := filepath.Join(home, e.Name())
+		if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+			continue
+		}
+		cfg, err := os.ReadFile(filepath.Join(dir, "config"))
+		if err == nil && bareRepoConfig.Match(cfg) {
+			return dir
+		}
+	}
+	return ""
+}
+
+var bareRepoConfig = regexp.MustCompile(`(?m)^\s*bare\s*=\s*true\s*$`)
 
 // Remove surgically removes a canary from disk using content-matching.
 //

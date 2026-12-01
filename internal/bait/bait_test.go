@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1143,5 +1144,75 @@ func TestScannerTrapsRefuseCutPaths(t *testing.T) {
 		FakeToken: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", Decor: bait.NewDecor(bait.TypeGitCreds, "")}
 	if _, err := bait.Plant(bait.TypeGitCreds, p, filepath.Join(t.TempDir(), ".git-credentials"), true, true); err == nil {
 		t.Fatal("planted a URL a scanner would cut at the hyphen")
+	}
+}
+
+func TestPlantRefusesDotfileManagedTargets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dotfiles := filepath.Join(home, "dotfiles", "ssh")
+	if err := os.MkdirAll(dotfiles, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotfiles, filepath.Join(home, ".ssh")); err != nil {
+		t.Fatal(err)
+	}
+	params := testParams(t, bait.TypeSSH)
+	if _, err := bait.Plant(bait.TypeSSH, params, filepath.Join(home, ".ssh", "config"), false); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("symlinked ~/.ssh: err = %v", err)
+	}
+	if entries, _ := os.ReadDir(dotfiles); len(entries) != 0 {
+		t.Fatalf("planted into the dotfiles repo: %v", entries)
+	}
+
+	sa := filepath.Join(home, ".config", "gcloud", "sa.json")
+	if err := os.MkdirAll(filepath.Join(home, ".config", ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.CheckPlantTarget(sa); err == nil || !strings.Contains(err.Error(), "git work tree") {
+		t.Fatalf("git-tracked ~/.config: err = %v", err)
+	}
+	if err := bait.CheckPlantTarget(filepath.Join(home, ".kube", "config")); err != nil {
+		t.Fatalf("untracked ~/.kube: %v", err)
+	}
+	bare := filepath.Join(home, ".cfg")
+	if err := os.MkdirAll(bare, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(bare, "HEAD"), []byte("ref: refs/heads/main\n"), 0600)
+	_ = os.WriteFile(filepath.Join(bare, "config"), []byte("[core]\n\tbare = true\n"), 0600)
+	if err := bait.CheckPlantTarget(filepath.Join(home, ".kube", "config")); err == nil || !strings.Contains(err.Error(), ".cfg") {
+		t.Fatalf("bare dotfiles repo: err = %v", err)
+	}
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "xdg"))
+	if err := os.MkdirAll(filepath.Join(home, "xdg", "yadm", "repo.git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.CheckPlantTarget(filepath.Join(home, ".kube", "config")); err == nil {
+		t.Fatal("yadm repo under XDG_DATA_HOME not detected")
+	}
+	if err := os.RemoveAll(filepath.Join(home, "xdg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "vcsh", "repo.d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := bait.CheckPlantTarget(filepath.Join(home, ".kube", "config")); err == nil || !strings.Contains(err.Error(), "dotfiles repo") {
+		t.Fatalf("vcsh home: err = %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bait.Plant(bait.TypeGCP, testParams(t, bait.TypeGCP), sa, false); err == nil {
+		t.Fatal("planted into a git-tracked home")
+	}
+	if err := bait.CheckPlantTarget(filepath.Join(home, "..cache", "config")); err == nil {
+		t.Fatal("a directory named ..cache was treated as outside home")
 	}
 }
