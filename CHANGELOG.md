@@ -18,6 +18,10 @@ Versioning: [Semantic Versioning](https://semver.org/)
 - Receivers answer an uncredentialed TruffleHog request for a bare callback URL with a Basic-auth challenge.
 
 ### Removed
+- The `snare serve` web dashboard, its login and `--dashboard-token`. Use `snare events` or your webhook destination.
+- `snare prove --report`, `--format`, `--output`, `--redact` and `--pack`.
+- The Ansible fleet role and the enterprise, Splunk, Datadog and Sentinel guides. `SNARE_WEBHOOK` and unattended `snare arm` remain.
+- The Worker's KV storage mode and KV-to-D1 migration scripts; receivers need D1.
 - The `openai`, `anthropic`, `huggingface`, `pypi`, `terraform` and `mcp` canaries can no longer be planted, and `snare prove --pack mcp` is gone. Existing ones keep alerting until removed with `snare disarm --type <type>`.
 
 ### Security

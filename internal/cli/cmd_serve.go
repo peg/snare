@@ -20,12 +20,10 @@ func cmdServe(args []string) {
 		fmt.Print(`snare serve — run a self-hosted callback server
 
 Usage:
-  snare serve [--port <port>] [--db <path>] [--dashboard-token <token>] [--enrollment-token <token>] [--webhook-url <url>] [--tls-domain <domain>] [--trusted-proxy <cidr,...>]
+  snare serve [--port <port>] [--db <path>] [--enrollment-token <token>] [--webhook-url <url>] [--tls-domain <domain>] [--trusted-proxy <cidr,...>]
 
 Required:
-  --dashboard-token <token>   token for dashboard and dashboard API auth
-                              also accepted via SNARE_DASHBOARD_TOKEN
-  --enrollment-token <token>  separate token authorizing new device enrollment
+  --enrollment-token <token>  token authorizing new device enrollment
                               also accepted via SNARE_ENROLLMENT_TOKEN
 
 Flags:
@@ -37,43 +35,30 @@ Flags:
   --help                      show this help
 
 Examples:
-  SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)" \
   SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)" snare serve
 `)
 		return
 	}
 
+	// Warn rather than fail, so a service unit that still passes it keeps receiving callbacks.
+	if hasFlag(args, "--dashboard-token") || flagValue(args, "--dashboard-token") != "" {
+		fmt.Fprintln(os.Stderr, "warning: --dashboard-token is ignored; the dashboard was removed")
+	}
 	portStr := flagValue(args, "--port")
 	dbPath := flagValue(args, "--db")
 	tlsDomain := flagValue(args, "--tls-domain")
 	webhookURL := flagValue(args, "--webhook-url")
-	dashToken := flagValue(args, "--dashboard-token")
 	enrollmentToken := flagValue(args, "--enrollment-token")
 	trustedProxy := flagValue(args, "--trusted-proxy")
 
 	// Also accept token from env var
-	if dashToken == "" {
-		dashToken = os.Getenv("SNARE_DASHBOARD_TOKEN")
-	}
 	if enrollmentToken == "" {
 		enrollmentToken = os.Getenv("SNARE_ENROLLMENT_TOKEN")
 	}
 
-	if dashToken == "" {
-		fmt.Fprintln(os.Stderr, "error: --dashboard-token is required for snare serve")
-		fmt.Fprintln(os.Stderr, "  This token protects the dashboard and alert API from unauthorized access.")
-		fmt.Fprintln(os.Stderr, "  Set it with --dashboard-token <token> or SNARE_DASHBOARD_TOKEN env var.")
-		fmt.Fprintln(os.Stderr, "  Generate one with: openssl rand -hex 32")
-		os.Exit(1)
-	}
-
-	if len(dashToken) < 16 {
-		fmt.Fprintln(os.Stderr, "error: --dashboard-token must be at least 16 characters")
-		os.Exit(1)
-	}
 	if enrollmentToken == "" {
 		fmt.Fprintln(os.Stderr, "error: --enrollment-token is required for snare serve")
-		fmt.Fprintln(os.Stderr, "  This separate token authorizes creation of new devices.")
+		fmt.Fprintln(os.Stderr, "  This token authorizes creation of new devices.")
 		fmt.Fprintln(os.Stderr, "  Set it with --enrollment-token <token> or SNARE_ENROLLMENT_TOKEN.")
 		fmt.Fprintln(os.Stderr, "  Generate one with: openssl rand -hex 32")
 		os.Exit(1)
@@ -84,7 +69,6 @@ Examples:
 	}
 
 	cfg := serve.DefaultConfig()
-	cfg.DashboardToken = dashToken
 	cfg.EnrollmentToken = enrollmentToken
 
 	if portStr != "" {

@@ -6,7 +6,6 @@ worker_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 device_secret=$(openssl rand -hex 32)
 token_id="snare-test-$(openssl rand -hex 12)"
 proof_id=$(openssl rand -hex 16)
-storage_backend=""
 device_id=""
 
 case "$base_url" in
@@ -36,63 +35,23 @@ cleanup() {
     --data "$revoke_payload" \
     "$base_url/api/revoke" >/dev/null 2>&1 || true
 
-  if [ "$storage_backend" = "d1" ]; then
-    # IDs were generated in this run and validated before SQL interpolation.
-    # Delete only this disposable staging fixture, in foreign-key order.
-    (
-      cd "$worker_dir"
-      npx wrangler d1 execute SNARE_DB --env staging --remote --command "
-        DELETE FROM events WHERE token = '$token_id' AND device_id = '$device_id';
-        DELETE FROM deliveries WHERE token = '$token_id' AND device_id = '$device_id';
-        DELETE FROM delivery_attempts WHERE device_id = '$device_id';
-        DELETE FROM tokens WHERE token = '$token_id' AND device_id = '$device_id';
-        DELETE FROM devices WHERE device_id = '$device_id';
-      " >/dev/null 2>&1
-    ) || echo "Synthetic D1 cleanup needs operator attention." >&2
-    return
-  fi
-
-  event_keys=$(
-    cd "$worker_dir"
-    for prefix in "evr:$token_id:" "event:$token_id:"; do
-      npx wrangler kv key list \
-        --binding SNARE_KV \
-        --env staging \
-        --remote \
-        --prefix "$prefix" 2>/dev/null \
-        | jq -r '.[].name' 2>/dev/null || true
-    done
-  )
-  for event_key in $event_keys; do
-    (
-      cd "$worker_dir"
-      npx wrangler kv key delete "$event_key" \
-        --binding SNARE_KV \
-        --env staging \
-        --remote >/dev/null 2>&1
-    ) || true
-  done
-
-  for synthetic_key in "owner:$token_id" "webhook:$token_id"; do
-    (
-      cd "$worker_dir"
-      npx wrangler kv key delete "$synthetic_key" --binding SNARE_KV --env staging --remote >/dev/null 2>&1
-    ) || true
-  done
-
+  # IDs were generated in this run and validated before SQL interpolation.
+  # Delete only this disposable staging fixture, in foreign-key order.
   (
     cd "$worker_dir"
-    npx wrangler kv key delete "device:$device_id" \
-      --binding SNARE_KV \
-      --env staging \
-      --remote >/dev/null 2>&1
-  ) || true
+    npx wrangler d1 execute SNARE_DB --env staging --remote --command "
+      DELETE FROM events WHERE token = '$token_id' AND device_id = '$device_id';
+      DELETE FROM deliveries WHERE token = '$token_id' AND device_id = '$device_id';
+      DELETE FROM delivery_attempts WHERE device_id = '$device_id';
+      DELETE FROM tokens WHERE token = '$token_id' AND device_id = '$device_id';
+      DELETE FROM devices WHERE device_id = '$device_id';
+    " >/dev/null 2>&1
+  ) || echo "Synthetic D1 cleanup needs operator attention." >&2
 }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
-health=$(curl -fsS "$base_url/health")
-storage_backend=$(printf '%s' "$health" | jq -er 'select(.environment == "staging") | .storage | select(. == "kv" or . == "d1")')
+curl -fsS "$base_url/health" | jq -e '.environment == "staging" and .storage == "d1"' >/dev/null
 
 device_payload=$(jq -nc --arg secret "$device_secret" '{device_secret: $secret}')
 device_response=$(curl -fsS \

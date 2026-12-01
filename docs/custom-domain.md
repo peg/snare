@@ -158,20 +158,17 @@ rate limits.
 
 ## Option B: `snare serve` on your own server
 
-`snare serve` is one process with SQLite storage. On its own it serves the
-dashboard, `/health`, the API and callbacks on one host, and its login page
-names Snare. To keep that out of planted files, put a reverse proxy in front
-(step 2b).
+`snare serve` is one process with SQLite storage. On its own it serves
+`/health`, the API and callbacks on one host. To keep the API out of planted
+files, put a reverse proxy in front (step 2b).
 
 1. Point DNS records such as `edge.example.com` (callbacks) and
    `ops.example.com` (API) at your server.
-2. Generate and save both tokens. The dashboard token protects the dashboard,
-   and the enrollment token admits new machines.
+2. Generate and save the enrollment token, which admits new machines.
 
    ```sh
-   export SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
    export SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
-   echo "$SNARE_DASHBOARD_TOKEN $SNARE_ENROLLMENT_TOKEN"   # store both
+   echo "$SNARE_ENROLLMENT_TOKEN"   # store it
    sudo install -d -o "$USER" -m 700 /var/lib/snare
    ```
 
@@ -181,9 +178,9 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
       the host. It listens on ports 443 and 80 (`--port` is ignored), so both
       must be reachable from the internet. Grant the binary permission to
       bind them rather than running it with `sudo`, which drops the exported
-      tokens. Certificates are cached in `certs/` next to the
-      database. Planted files will contain this host, and a browser visit
-      to it shows the login page.
+      token. Certificates are cached in `certs/` next to the
+      database. Planted files will contain this host, which also answers
+      the API.
 
       ```sh
       sudo setcap cap_net_bind_service=+ep "$(command -v snare)"
@@ -215,8 +212,8 @@ names Snare. To keep that out of planted files, put a reverse proxy in front
       }
       ```
 
-      The ops host serves the dashboard login, so limit it to your own
-      network or VPN where you can.
+      The ops host serves the API, so limit it to your own network or VPN
+      where you can.
 
 3. Enroll each machine. A callback base without a path gives each machine its
    own random path. With no `SNARE_API_BASE`, the API is the callback host,

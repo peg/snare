@@ -133,7 +133,7 @@ func TestCmdArmHelp(t *testing.T) {
 }
 
 // TestCmdServeHelp verifies that `snare serve --help` prints help text and exits 0
-// without requiring a dashboard token or starting the server.
+// without requiring an enrollment token or starting the server.
 func TestCmdServeHelp(t *testing.T) {
 	home := t.TempDir()
 	stdout, stderr, exitCode := runSnare(t, home, "serve", "--help")
@@ -143,9 +143,6 @@ func TestCmdServeHelp(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "snare serve") {
 		t.Errorf("serve --help: expected 'snare serve' in output, got:\n%s", stdout)
-	}
-	if !strings.Contains(stdout, "--dashboard-token") {
-		t.Errorf("serve --help: expected '--dashboard-token' in output, got:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "--enrollment-token") {
 		t.Errorf("serve --help: expected '--enrollment-token' in output, got:\n%s", stdout)

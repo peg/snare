@@ -526,7 +526,7 @@ Naming tip:
 	}
 	fmt.Println()
 	fmt.Println("  Next:")
-	fmt.Println("    snare prove --run   safely trip each precision canary and confirm snare recorded it")
+	fmt.Println("    snare prove         show how to trip each canary on purpose")
 	fmt.Println("    snare doctor        check health any time; it says what to fix")
 	fmt.Println("  Remove everything with `snare disarm`.")
 	if failed > 0 || unregistered > 0 || moveFailed > 0 || total == 0 {

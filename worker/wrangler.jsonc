@@ -32,7 +32,6 @@
   ],
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
-    "STORAGE_BACKEND": "d1",
     "RATE_LIMITS_REQUIRED": "true",
     "API_HOSTS": "snare.sh"
   },
@@ -52,8 +51,6 @@
           "custom_domain": true
         }
       ],
-      // Empty on purpose: staging runs on D1 only and must not inherit production KV.
-      "kv_namespaces": [],
       "d1_databases": [
         {
           "binding": "SNARE_DB",
@@ -75,7 +72,6 @@
       },
       "vars": {
         "SNARE_ENVIRONMENT": "staging",
-        "STORAGE_BACKEND": "d1",
         "RATE_LIMITS_REQUIRED": "true",
         "ENROLLMENT_MODE": "invite",
         "API_HOSTS": "staging.snare.sh"

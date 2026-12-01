@@ -124,7 +124,7 @@ Commands:
   snare scan                   check canary integrity on disk
   snare repair                 safely re-sync token registrations + test health
   snare sync                   alias for snare repair
-  snare prove [flags]          guided proof flow for precision canaries
+  snare prove [flags]          print, or run, the command that trips each canary
   snare events                 fetch recent alert events from snare.sh
   snare test                   fire a test alert to verify your webhook
   snare doctor [--test]        confidence screen: config, API, canaries, ownership, callbacks
@@ -150,9 +150,7 @@ Flags (arm):
 
 Flags (prove):
   --type <type>                proof canary type: awsproc, ssh, k8s, git, or npm
-  --run                        execute safe trigger commands and verify callbacks
-  --report                     print a first-success proof report
-  --format text|json           output format for proof reports (json implies --report)
+  --run                        run them (real alerts) and check each callback
 
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
@@ -173,9 +171,7 @@ Flags (serve):
   --db <path>                  SQLite database path (default: serve/snare.db in the state folder)
   --tls-domain <domain>        enable Let's Encrypt HTTPS for this domain
   --webhook-url <url>          global fallback webhook URL for alerts
-  --dashboard-token <token>    required: token to protect the dashboard (min 16 chars)
-                               also: SNARE_DASHBOARD_TOKEN env var
-  --enrollment-token <token>   required: separate token for new device enrollment (min 32 chars)
+  --enrollment-token <token>   required: token for new device enrollment (min 32 chars)
                                also: SNARE_ENROLLMENT_TOKEN env var
   --trusted-proxy <cidr,...>   trust X-Forwarded-For / X-Real-IP only from these proxy CIDRs
 `
@@ -509,6 +505,18 @@ func flagValue(args []string, flag string) string {
 		}
 	}
 	return ""
+}
+
+// rejectRemovedFlags stops a script that still passes a removed flag instead
+// of silently ignoring it.
+func rejectRemovedFlags(args []string, flags ...string) {
+	for _, a := range args {
+		for _, f := range flags {
+			if a == f || strings.HasPrefix(a, f+"=") {
+				fatal(fmt.Errorf("%s was removed; see the changelog", f))
+			}
+		}
+	}
 }
 
 func fatal(err error) {

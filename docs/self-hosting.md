@@ -2,18 +2,17 @@
 
 Snare supports two self-hosting paths:
 
-1. `snare serve` — a standalone HTTP server with SQLite storage and a built-in dashboard.
+1. `snare serve` — a standalone HTTP server with SQLite storage.
 2. Cloudflare Worker — the same Worker-style callback path used by managed `snare.sh`, deployed to your own Cloudflare account.
 
 For step-by-step custom-domain setup, see [Callback domains](custom-domain.md).
 
-Use self-hosting when you need a custom callback domain, network-layer control, enterprise lab isolation, custom retention, or SIEM relays that require private credentials.
+Use self-hosting when you need a custom callback domain, network-layer control, lab isolation, custom retention, or SIEM relays that require private credentials.
 
 ## Option A: Docker Compose with `snare serve`
 
 ```sh
 {
-  echo "SNARE_DASHBOARD_TOKEN=$(openssl rand -hex 32)"
   echo "SNARE_ENROLLMENT_TOKEN=$(openssl rand -hex 32)"
   echo "SNARE_PORT=8080"
   echo "SNARE_WEBHOOK_URL="
@@ -30,26 +29,24 @@ Important settings:
 
 | Setting | Purpose |
 |---|---|
-| `SNARE_DASHBOARD_TOKEN` | Required. Protects the dashboard and dashboard API. Generate with `openssl rand -hex 32`. |
-| `SNARE_ENROLLMENT_TOKEN` | Required. Separately authorizes creation of new devices. Generate with `openssl rand -hex 32` and provide it only during enrollment. |
+| `SNARE_ENROLLMENT_TOKEN` | Required. Authorizes creation of new devices. Generate with `openssl rand -hex 32` and provide it only during enrollment. |
 | `SNARE_PORT` | Host port mapped to container port 8080. |
 | `SNARE_DB` / `--db` | SQLite database path. In Compose this is `/data/snare.db`. Compose passes it as `--db`; `snare serve` does not read the variable itself. |
 | `SNARE_WEBHOOK_URL` / `--webhook-url` | Global fallback alert destination. Per-token webhooks still take priority. |
 | `SNARE_TLS_DOMAIN` / `--tls-domain` | Built-in Let's Encrypt TLS. It listens on 443 and 80 and ignores `--port`, so it needs root or `CAP_NET_BIND_SERVICE` and does not work with the Compose port mapping. Use a reverse proxy with Compose. |
 | `--trusted-proxy` | Comma-separated CIDRs trusted to supply `X-Forwarded-For` or `X-Real-IP`. |
 
-Except for the two tokens, these variables are read by Compose and passed to `snare serve` as flags. Docker-published ports bypass most host firewalls, so when a reverse proxy sits in front, change the mapping in `docker-compose.yml` to `127.0.0.1:${SNARE_PORT:-8080}:8080`.
+Except for the token, these variables are read by Compose and passed to `snare serve` as flags. Docker-published ports bypass most host firewalls, so when a reverse proxy sits in front, change the mapping in `docker-compose.yml` to `127.0.0.1:${SNARE_PORT:-8080}:8080`.
 
 `snare serve --help` prints the complete flag reference.
 
 ## Option B: run the server directly
 
-Generate both tokens once and store them; clients need the enrollment token later.
+Generate the enrollment token once and store it; clients need it to enroll.
 
 ```sh
-export SNARE_DASHBOARD_TOKEN="$(openssl rand -hex 32)"
 export SNARE_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
-echo "$SNARE_DASHBOARD_TOKEN $SNARE_ENROLLMENT_TOKEN"
+echo "$SNARE_ENROLLMENT_TOKEN"
 snare serve \
     --port 8080 \
     --db /var/lib/snare/snare.db \
@@ -71,7 +68,7 @@ Do not trust broad proxy CIDRs unless every host in that range is allowed to set
 
 ## Reverse proxy notes
 
-Serve answers the dashboard, `/health` and the API on the same port as callbacks, and its login page names Snare. Give planted files a host that forwards only callback paths (`/<path>/<token>[/...]`, any `<path>` of letters and digits except `api`), and use a second host for the API and dashboard. A minimal Caddy shape is:
+Serve answers `/health` and the API on the same port as callbacks. Give planted files a host that forwards only callback paths (`/<path>/<token>[/...]`, any `<path>` of letters and digits except `api`), and use a second host for the API. A minimal Caddy shape is:
 
 ```caddyfile
 edge.example.com {
@@ -149,7 +146,7 @@ After upgrade, run from a pilot client:
 
 ```sh
 snare doctor --test
-snare prove --run --report --redact --format json --output proof.json
+snare prove --run
 ```
 
 ### Security upgrade from v0.4.0 or earlier
@@ -159,7 +156,7 @@ Device creation was not enrollment-protected in these releases. If `/api/devices
 Before exposing the upgraded service:
 
 1. Back up the current SQLite database and keep that copy offline if historical events must be retained.
-2. Configure distinct dashboard and enrollment tokens.
+2. Configure a new enrollment token.
 3. Start the upgraded service with a fresh active database.
 4. Disarm and re-enroll approved clients during a maintenance window using `SNARE_CALLBACK_BASE` and `SNARE_ENROLLMENT_TOKEN`.
 
@@ -171,9 +168,8 @@ The Worker source lives in `worker/`. Deploy it to your own Cloudflare account w
 
 ## Security checklist
 
-- [ ] Dashboard token is at least 32 random hex bytes and stored outside source control.
-- [ ] Enrollment token is distinct from the dashboard token, stored outside source control, and shared only with administrators enrolling devices.
-- [ ] Dashboard is behind TLS and an access-controlled reverse proxy if exposed beyond localhost.
+- [ ] Enrollment token is at least 32 random hex bytes, stored outside source control, and shared only with administrators enrolling devices.
+- [ ] The API host is behind TLS and an access-controlled reverse proxy if exposed beyond localhost.
 - [ ] `--trusted-proxy` is limited to actual reverse proxy addresses.
 - [ ] SQLite database backups are encrypted or stored in a restricted backup system.
 - [ ] Webhook URLs and signing secrets are treated as credentials.

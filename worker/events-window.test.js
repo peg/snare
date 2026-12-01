@@ -1,24 +1,7 @@
-import { describe, it, expect } from "vitest";
-import worker, { buildTelegramPayload, CANARY_TYPES, eventKey, newestEventKeys } from "./index.js";
-
-// In-memory KV with Cloudflare's lexicographic list order and pagination.
-function memoryKV(entries = []) {
-  const kv = new Map(entries);
-  return {
-    map: kv,
-    get: async (k) => (kv.has(k) ? kv.get(k) : null),
-    puts: [],
-    async put(k, v, opts) { this.puts.push({ k, opts }); kv.set(k, v); },
-    delete: async (k) => { kv.delete(k); },
-    list: async ({ prefix, limit = 1000, cursor }) => {
-      const all = [...kv.keys()].filter(k => k.startsWith(prefix)).sort();
-      const start = cursor ? Number(cursor) : 0;
-      const keys = all.slice(start, start + limit).map(name => ({ name }));
-      const done = start + limit >= all.length;
-      return { keys, list_complete: done, cursor: done ? undefined : String(start + limit) };
-    },
-  };
-}
+import { afterEach, describe, it, expect } from "vitest";
+import worker, { buildTelegramPayload, CANARY_TYPES } from "./index.js";
+import { D1Store } from "./store.js";
+import { SQLiteD1 } from "./test-support/sqlite.js";
 
 async function sha256(input) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
@@ -28,66 +11,28 @@ async function sha256(input) {
 const SECRET = "ownersecret000000000000000000000001";
 const DEVICE = "dev-owner";
 const TOKEN = "token-window-abc123";
+const databases = [];
 
-async function ownerEnv(extra = []) {
-  return {
-    GLOBAL_WEBHOOK_DEVICE_IDS: DEVICE,
-    SNARE_KV: memoryKV([
-      [`device:${DEVICE}`, JSON.stringify({ secret_hash: await sha256(SECRET) })],
-      [`webhook:${TOKEN}`, JSON.stringify({ webhook_url: "use-global", canary_type: "git", device_id: DEVICE })],
-      ...extra,
-    ]),
-  };
+afterEach(() => databases.splice(0).forEach(db => db.close()));
+
+async function ownerEnv(tokens = [[TOKEN, "git"]]) {
+  const db = new SQLiteD1();
+  databases.push(db);
+  const store = new D1Store(db);
+  await store.createDevice(DEVICE, await sha256(SECRET));
+  for (const [token, canary_type] of tokens) await store.registerToken(token, { device_id: DEVICE, webhook_url: "use-global", canary_type });
+  return { GLOBAL_WEBHOOK_DEVICE_IDS: DEVICE, SNARE_DB: db };
 }
 
-function readEvents(env, query = "") {
+function readEvents(env, query = "", token = TOKEN) {
   return worker.fetch(
-    new Request(`https://snare.sh/api/events/${TOKEN}${query}`, {
+    new Request(`https://snare.sh/api/events/${token}${query}`, {
       headers: { authorization: `Bearer ${SECRET}`, "x-snare-device-id": DEVICE },
     }),
     env,
     { waitUntil() {} },
   );
 }
-
-function ev(i, extra = {}) {
-  const ts = new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString();
-  return { token: TOKEN, device_id: DEVICE, timestamp: ts, n: i, ...extra };
-}
-
-describe("events window", () => {
-  it("returns the newest events when more than 20 are stored", async () => {
-    const rows = [];
-    for (let i = 0; i < 25; i++) {
-      const ms = Date.UTC(2026, 10, 1, 0, i);
-      rows.push([eventKey(TOKEN, ms, `id${i}`), JSON.stringify(ev(i))]);
-    }
-    const resp = await readEvents(await ownerEnv(rows));
-    expect(resp.status).toBe(200);
-    const body = await resp.json();
-    expect(body.events.map(e => e.n)).toEqual([24, 23, 22, 21, 20, 19, 18, 17, 16, 15]);
-  });
-
-  it("still finds the newest legacy (oldest-first) keys across list pages", async () => {
-    const rows = [];
-    for (let i = 0; i < 2100; i++) {
-      const ms = Date.UTC(2026, 9, 1) + i * 1000;
-      rows.push([`event:${TOKEN}:${ms}:id${i}`, JSON.stringify({ ...ev(0), timestamp: new Date(ms).toISOString(), n: i })]);
-    }
-    const resp = await readEvents(await ownerEnv(rows));
-    const body = await resp.json();
-    expect(body.events[0].n).toBe(2099);
-    expect(body.events).toHaveLength(10);
-  });
-
-  it("prefers new-format keys over legacy ones", async () => {
-    const env = await ownerEnv([
-      [`event:${TOKEN}:${Date.UTC(2026, 9, 1)}:old`, JSON.stringify(ev(0))],
-      [eventKey(TOKEN, Date.UTC(2026, 10, 2), "new"), JSON.stringify(ev(99))],
-    ]);
-    expect(await newestEventKeys(env, TOKEN, 1)).toEqual([eventKey(TOKEN, Date.UTC(2026, 10, 2), "new")]);
-  });
-});
 
 describe("proof correlation", () => {
   const PROOF = "0123456789abcdef0123456789abcdef";
@@ -178,7 +123,9 @@ describe("proof correlation", () => {
   });
 
   it("does not credit an unrelated event to a proof", async () => {
-    const env = await ownerEnv([[eventKey(TOKEN, Date.now(), "x"), JSON.stringify(ev(1))]]);
+    const env = await ownerEnv();
+    await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers: { "cf-connecting-ip": "198.51.100.7" } }), env, { waitUntil() {} });
+    expect((await (await readEvents(env)).json()).events).toHaveLength(1);
     expect((await (await readEvents(env, `?proof_id=${PROOF}`)).json()).events).toEqual([]);
   });
 
@@ -194,11 +141,12 @@ describe("proof correlation", () => {
 
   it("does not dedupe two self-test proofs from the same IP in the same minute", async () => {
     const TEST = "snare-test-window";
-    const env = await ownerEnv([[`webhook:${TEST}`, JSON.stringify({ webhook_url: "use-global", canary_type: "test", device_id: DEVICE })]]);
+    const env = await ownerEnv([[TEST, "test"]]);
     await fireFrom(env, TEST, PROOF);
     await fireFrom(env, TEST, "f".repeat(32));
-    const { keys } = await env.SNARE_KV.list({ prefix: `evr:${TEST}:` });
-    expect(keys).toHaveLength(2);
+    const { events } = await (await readEvents(env, "", TEST)).json();
+    expect(events).toHaveLength(2);
+    expect(events.every(event => event.is_test)).toBe(true);
   });
 
   it("coalesces a real canary's notifications when the attacker varies the proof nonce", async () => {
@@ -207,8 +155,7 @@ describe("proof correlation", () => {
     env.NOTIFICATION_RATE_LIMITER = { limit: async ({ key }) => ({ success: !seen.has(key) && Boolean(seen.add(key)) }) };
     await fireFrom(env, TOKEN, PROOF);
     await fireFrom(env, TOKEN, "f".repeat(32));
-    const { keys } = await env.SNARE_KV.list({ prefix: `evr:${TOKEN}:` });
-    const stored = await Promise.all(keys.map(async k => JSON.parse(await env.SNARE_KV.get(k.name)).notification_suppressed));
+    const stored = (await (await readEvents(env)).json()).events.map(event => event.notification_suppressed);
     expect(stored.sort()).toEqual(["coalesced", null].sort());
   });
 
@@ -216,20 +163,9 @@ describe("proof correlation", () => {
     const env = await ownerEnv();
     env.RATE_LIMITS_REQUIRED = "true";
     env.CALLBACK_SOURCE_RATE_LIMITER = { limit: async () => ({ success: true }) };
-    let pending;
-    await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers: { "cf-connecting-ip": "198.51.100.9" } }), env, { waitUntil(p) { pending = p; } });
-    await pending;
-    expect((await env.SNARE_KV.list({ prefix: `evr:${TOKEN}:` })).keys).toHaveLength(0);
-  });
-
-  it("refuses a first claim when only evr: history shows another owner", async () => {
-    const env = await ownerEnv([[eventKey(TOKEN + "x", Date.now(), "e"), JSON.stringify({ ...ev(1), token: TOKEN + "x", device_id: "dev-other" })]]);
-    const resp = await worker.fetch(new Request("https://snare.sh/api/register", {
-      method: "POST", headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
-      body: JSON.stringify({ token_id: TOKEN + "x", webhook_url: "use-global", device_id: DEVICE, canary_type: "git" }),
-    }), env, { waitUntil() {} });
-    expect(resp.status).toBe(403);
-    expect(env.SNARE_KV.map.has(`webhook:${TOKEN}x`)).toBe(false);
+    const resp = await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers: { "cf-connecting-ip": "198.51.100.9" } }), env, { waitUntil() {} });
+    expect(resp.status).toBe(503);
+    expect(env.SNARE_DB.count("events")).toBe(0);
   });
 
   it("rejects a malformed proof_id", async () => {
@@ -237,40 +173,12 @@ describe("proof correlation", () => {
   });
 });
 
-describe("registration lifetime", () => {
-  it("registers tokens without an expiry", async () => {
-    const env = await ownerEnv();
-    const resp = await worker.fetch(
-      new Request("https://snare.sh/api/register", {
-        method: "POST",
-        headers: { authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
-        body: JSON.stringify({ token_id: "fresh-token-0001", webhook_url: "use-global", device_id: DEVICE, canary_type: "git" }),
-      }),
-      env,
-      { waitUntil() {} },
-    );
-    expect(resp.status).toBe(200);
-    const put = env.SNARE_KV.puts.find(p => p.k === "webhook:fresh-token-0001");
-    expect(put.opts?.expirationTtl).toBeUndefined();
-  });
-
-  it("rewrites a legacy registration without TTL when the owner reads events", async () => {
-    const env = await ownerEnv();
-    expect((await (await readEvents(env)).json()).events).toEqual([]);
-    const reg = JSON.parse(env.SNARE_KV.map.get(`webhook:${TOKEN}`));
-    expect(reg.persistent).toBe(true);
-    expect(reg.device_id).toBe(DEVICE);
-    const writes = env.SNARE_KV.puts.filter(p => p.k === `webhook:${TOKEN}`);
-    expect(writes).toHaveLength(1);
-    expect(writes[0].opts?.expirationTtl).toBeUndefined();
-    await readEvents(env);
-    expect(env.SNARE_KV.puts.filter(p => p.k === `webhook:${TOKEN}`)).toHaveLength(1);
-  });
-
+describe("registration state", () => {
   it("reports registered:false when only event history remains", async () => {
-    const env = await ownerEnv([[eventKey(TOKEN, Date.now(), "x"), JSON.stringify(ev(1))]]);
+    const env = await ownerEnv();
+    await worker.fetch(new Request(`https://snare.sh/c/${TOKEN}`, { headers: { "cf-connecting-ip": "198.51.100.7" } }), env, { waitUntil() {} });
     expect((await (await readEvents(env)).json()).registered).toBe(true);
-    env.SNARE_KV.map.delete(`webhook:${TOKEN}`);
+    expect(await new D1Store(env.SNARE_DB).revokeToken(TOKEN, DEVICE)).toBe(true);
     const body = await (await readEvents(env)).json();
     expect(body.events).toHaveLength(1);
     expect(body.registered).toBe(false);

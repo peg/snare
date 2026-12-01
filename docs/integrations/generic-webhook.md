@@ -103,7 +103,7 @@ Use a live test before depending on an alert path:
 
 ```sh
 snare doctor --test
-snare prove --run --report --redact --format json --output proof.json
+snare prove --run
 ```
 
 In the destination, distinguish test events with `is_test: true` from real canary callbacks.

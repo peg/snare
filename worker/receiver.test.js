@@ -422,64 +422,16 @@ describe("integrated receiver admission and evidence", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("keeps repeated legacy event reads free of KV counter writes", async () => {
-    deviceBySecret.set(SECRET, "legacy-owner");
-    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(SECRET)));
-    const secretHash = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    const data = new Map([
-      ["device:legacy-owner", JSON.stringify({ secret_hash: secretHash })],
-      [`webhook:${TOKEN}`, JSON.stringify({ device_id: "legacy-owner", webhook_url: WEBHOOK, persistent: true })],
-      [`event:${TOKEN}:1:legacy-event`, JSON.stringify({ id: "legacy-event", device_id: "legacy-owner", timestamp: new Date(NOW).toISOString() })],
-    ]);
-    const put = vi.fn();
-    const env = { SNARE_KV: {
-      get: vi.fn(async key => data.get(key) ?? null), put,
-      list: vi.fn(async ({ prefix }) => ({ keys: [...data.keys()].filter(name => name.startsWith(prefix)).map(name => ({ name })), list_complete: true })),
-    } };
-    for (let i = 0; i < 12; i++) expect((await invoke(env, api(`events/${TOKEN}`))).status).toBe(200);
-    expect(put).not.toHaveBeenCalled();
-    expect(env.SNARE_KV.get.mock.calls.flat().some(key => key.startsWith("rl:"))).toBe(false);
-  });
-
   it("authenticates the caller before any token lookup", async () => {
-    const get = vi.fn(async () => null);
-    const env = { SNARE_KV: { get, put: vi.fn(), list: vi.fn() } };
-    deviceBySecret.delete(SECRET);
-    expect((await invoke(env, api(`events/${TOKEN}`))).status).toBe(401);
-    expect(get.mock.calls.flat().some(key => key.startsWith("webhook:") || key.startsWith("event:"))).toBe(false);
-    expect(env.SNARE_KV.list).not.toHaveBeenCalled();
-  });
-
-  it("bounds legacy history reads within the Free subrequest budget", async () => {
-    deviceBySecret.set(SECRET, "legacy-owner");
-    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(SECRET)));
-    const secretHash = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    const data = new Map([
-      ["device:legacy-owner", JSON.stringify({ secret_hash: secretHash })],
-      [`webhook:${TOKEN}`, JSON.stringify({ device_id: "legacy-owner", webhook_url: WEBHOOK })],
-    ]);
-    const env = { SNARE_KV: {
-      get: vi.fn(async key => data.get(key) ?? null), put: vi.fn(),
-      list: vi.fn(async ({ prefix }) => ({
-        keys: prefix.startsWith("event:") ? Array.from({ length: 901 }, (_, i) => ({ name: `event:${TOKEN}:${i}:legacy-event` })) : [],
-        list_complete: true,
-      })),
-    } };
-    const response = await invoke(env, api(`events/${TOKEN}`));
-    expect(response.status).toBe(200);
-    expect(env.SNARE_KV.get.mock.calls.flat().filter(key => key.startsWith("event:")).length).toBeLessThanOrEqual(20);
-
-    // Listed keys can disappear before get(); count those reads too.
-    env.SNARE_KV.get.mockClear();
-    env.SNARE_KV.list.mockImplementation(async ({ prefix, cursor }) => {
-      if (!prefix.startsWith("event:")) return { keys: [], list_complete: true };
-      const page = Number(cursor || 0);
-      return { keys: Array.from({ length: 100 }, (_, i) => ({ name: `event:${TOKEN}:${page * 100 + i}:expired` })),
-        list_complete: false, cursor: String(page + 1) };
-    });
-    const expired = await invoke(env, api(`events/${TOKEN}`));
-    expect(expired.status).toBe(503);
-    expect((await expired.json()).code).toBe("history_migration_required");
-    expect(env.SNARE_KV.get.mock.calls.length).toBeLessThan(1000);
+    const { env } = fixture();
+    const deviceId = await enroll(env);
+    expect((await register(env, deviceId)).status).toBe(200);
+    const getToken = vi.spyOn(D1Store.prototype, "getToken");
+    const wrongSecret = "wrong-device-secret-for-receiver-fixtures";
+    deviceBySecret.set(wrongSecret, deviceId);
+    expect((await invoke(env, api(`events/${TOKEN}`, undefined, wrongSecret))).status).toBe(401);
+    deviceBySecret.set(wrongSecret, "dev-unknown");
+    expect((await invoke(env, api(`events/${TOKEN}`, undefined, wrongSecret))).status).toBe(401);
+    expect(getToken).not.toHaveBeenCalled();
   });
 });
