@@ -11,8 +11,8 @@ keeps two receiver addresses apart:
 
 A callback URL looks like `https://<host>/<path>/<token>`, sometimes with a
 suffix such as `/ssh`. `<path>` is a random segment chosen for each install
-when it enrolls, so installs share no fixed path. `<token>` is the canary's
-label and 32 random hex characters; it alone identifies the canary. Receivers
+when it enrolls, so installs share no fixed path. `<token>` is 32 random hex
+characters; it alone identifies the canary. Receivers
 accept any path of letters and digits (except `api`) in front of a token, so
 older installs whose path is `c` keep working. The callback host answers every
 callback-shaped request the same way, whether or not the token exists, and
@@ -262,14 +262,13 @@ the hosted receiver.
 
 ## What a custom domain does not hide
 
-The path differs per install, but the token still has a shape: a label and 32
-hex characters, often followed by a short suffix such as `/ssh`. A neutral or
+The path differs per install, but the token still has a shape: 32 hex
+characters, often followed by a short suffix such as `/ssh`. A neutral or
 private host and a random path defeat a search for a known host or path, not a
 search for that token shape. Canaries planted before per-install paths keep
 `/c/` until they are planted again, and the receivers still accept
 `/c/` for them; they answer it exactly like any other path, so it reveals
-nothing to someone probing the host. The label is the machine's hostname unless
-you pass `--label` to `snare arm`.
+nothing to someone probing the host.
 
 ## Environment variables
 

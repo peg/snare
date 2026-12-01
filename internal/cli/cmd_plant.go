@@ -51,15 +51,6 @@ func cmdPlant(args []string) {
 	dryRun := hasFlag(args, "--dry-run")
 	plantAll := hasFlag(args, "--all")
 
-	// Default label to hostname
-	if label == "" {
-		if h, err := os.Hostname(); err == nil {
-			label = normalizeAutoLabel(h)
-		} else {
-			label = "dev"
-		}
-	}
-
 	cfg, err := requireConfig()
 	if err != nil {
 		fatal(err)

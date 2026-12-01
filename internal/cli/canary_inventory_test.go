@@ -76,18 +76,6 @@ func TestRetiredCanariesRemainKnownButUnsupported(t *testing.T) {
 	}
 }
 
-func TestNormalizeAutoLabel(t *testing.T) {
-	for input, want := range map[string]string{
-		"Agent_01.local": "agent-01-local",
-		"--BUILD HOST--": "build-host",
-		"":               "dev",
-	} {
-		if got := normalizeAutoLabel(input); got != want {
-			t.Errorf("normalizeAutoLabel(%q) = %q, want %q", input, got, want)
-		}
-	}
-}
-
 func TestRetiredTypesShowMediumReliability(t *testing.T) {
 	for bt := range retiredCanaryTypes {
 		if got := reliability(string(bt)); got != "medium" {

@@ -92,32 +92,6 @@ func isSupportedCanaryType(t bait.Type) bool {
 	return false
 }
 
-func normalizeAutoLabel(value string) string {
-	value = strings.ToLower(value)
-	var b strings.Builder
-	lastHyphen := false
-	for _, r := range value {
-		valid := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if valid {
-			if b.Len() >= 48 {
-				break
-			}
-			b.WriteRune(r)
-			lastHyphen = false
-			continue
-		}
-		if b.Len() > 0 && !lastHyphen && b.Len() < 48 {
-			b.WriteByte('-')
-			lastHyphen = true
-		}
-	}
-	label := strings.Trim(b.String(), "-")
-	if label == "" {
-		return "dev"
-	}
-	return label
-}
-
 func webhookSummary(webhookURL string) string {
 	if webhookURL == "" {
 		return "using global snare.sh fallback"
@@ -168,7 +142,7 @@ Advanced:
 Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
                                also: SNARE_WEBHOOK env var
-  --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
+  --label <name>               name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
   --all                        plant all canary types
   --select                     interactive checklist to pick which canaries to arm
   --dry-run                    show what would be planted without writing
@@ -181,7 +155,7 @@ Flags (prove):
   --format text|json           output format for proof reports (json implies --report)
 
 Flags (plant):
-  --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
+  --label <name>               name your canary (e.g. prod-admin-legacy-2024) — optional, shown in alerts
   --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload,
                                git-credentials
   --all                        plant all canary types
@@ -271,7 +245,7 @@ func Run(args []string, version string) {
 // buildParams generates all template parameters for a canary.
 func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, error) {
 	// Scanner-trap URLs carry no label: URL scanners cut a path at the first
-	// character outside [\w/], and the hostname label would name the machine.
+	// character outside [\w/], such as the hyphen in a label.
 	idLabel := label
 	if bt == bait.TypeGitCreds {
 		idLabel = ""
