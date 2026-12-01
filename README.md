@@ -220,12 +220,16 @@ snare events --summary       # ASN and user-agent breakdown
 snare config                 # show config, including the callback base
 snare config set webhook <url>  # change where alerts go
 snare rotate                 # rotate the device secret if config.json leaked
+snare backup -o <file>       # encrypted backup of config and canary list
+snare restore <file>         # restore it after a lost key, state folder or disk
 snare serve                  # run the self-hosted receiver
 snare disarm --purge         # remove canaries and the state folder
 snare uninstall              # remove everything, including the binary
 ```
 
 `snare prove --run` plants nothing new. It runs isolated temporary copies of your canaries on unique callback paths, checks the matching events arrive, and leaves your files unchanged. It proves the snippet fires, not how it interacts with the rest of your configuration or whether your webhook delivered; see [detection contracts](docs/detection-contracts.md#correlation-in-cli-proof-reports).
+
+The canary list is encrypted with a key kept beside it, so losing the state folder loses the list. `snare backup` writes the config and list as an [age](https://age-encryption.org) file encrypted to a passphrase, or with `--to age1...` to a public key for unattended machines; store it off the machine and run it again after arming, planting or tearing down. `snare restore` adds the backup's canaries to this machine and keeps its config if it is the same device. Without a backup, `snare scan` still finds canaries on disk.
 
 In `snare status`, `never fired` means the canary is registered and waiting. `events unavailable` means Snare could not read its events; run `snare doctor`, then `snare repair` if it suggests it.
 

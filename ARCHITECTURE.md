@@ -33,7 +33,9 @@ internal/token/            crypto/rand key generation per canary type
 - `config.json` — device ID, device secret, callback base URL, optional webhook URL (0600)
 - `sealed` — the manifest: each canary's path, mode, exact content and timestamps, encrypted with AES-256-GCM (0600). An older plaintext `manifest.json` is folded in on the next run and replaced by a stub that makes older binaries refuse to run.
 - `sealed.key` — the 32-byte manifest key, made on first save (0600)
-- `backups/` — pre-plant copies of files a canary was appended to, removed on teardown
+- `backups/` — a copy of a file taken just before a canary is appended to it, removed once the write succeeds
+
+`snare backup` writes `config.json` and the manifest as one [age](https://age-encryption.org) file, armored, encrypted to a passphrase (scrypt) or an age public key, to stdout or a new file; nothing is kept on the machine. `snare restore <file>` writes the config only if the machine has none (and refuses another device's), adds the backup's canaries that the manifest lacks, and replaces a manifest whose key is lost.
 
 Nothing is stored server-side except event metadata and webhook registrations.
 

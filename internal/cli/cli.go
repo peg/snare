@@ -174,6 +174,8 @@ Advanced:
   snare plant [flags]          plant individual canary credentials
   snare teardown [flags]       remove specific canaries
   snare rotate                 rotate device secret (if leaked)
+  snare backup [flags]         write an encrypted backup of config + canary list
+  snare restore <file> [flags] restore a backup after a lost key or a new disk
   snare uninstall [-y] [--force]  disarm + remove config + remove binary
 
 Flags (arm):
@@ -205,6 +207,12 @@ Flags (disarm/teardown):
   --force                      remove even if content hash mismatches
   --purge                      also remove the state folder (config, manifest)
   --dry-run                    show what would be removed without writing anything
+
+Flags (backup/restore):
+  -o <file>                    write the backup to a new file instead of stdout
+  --to <age1...>               encrypt to an age public key instead of a passphrase
+  --identity <file>            age identity file to decrypt with instead of a passphrase
+  -y                           restore without asking
 
 Flags (serve):
   --port <n>                   HTTP listen port (default: 8080)
@@ -244,6 +252,10 @@ func Run(args []string, version string) {
 		cmdDisarm(rest)
 	case "rotate":
 		cmdRotate(rest)
+	case "backup":
+		cmdBackup(rest)
+	case "restore":
+		cmdRestore(rest)
 	case "init":
 		cmdInit(rest)
 	case "plant":

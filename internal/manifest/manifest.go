@@ -27,6 +27,14 @@ const (
 	currentVersion = 2
 )
 
+// ErrUnreadable marks a manifest that the key beside it cannot open.
+var ErrUnreadable = errors.New("manifest unreadable")
+
+type unreadable string
+
+func (e unreadable) Error() string      { return string(e) }
+func (unreadable) Is(target error) bool { return target == ErrUnreadable }
+
 var (
 	aad = []byte("snare manifest")
 	// tombstone replaces a migrated manifest.json so an older binary refuses
@@ -166,11 +174,11 @@ func open(dir string, data []byte) ([]byte, error) {
 	}
 	n := aead.NonceSize()
 	if len(data) < n {
-		return nil, errors.New("manifest corrupt or unreadable")
+		return nil, unreadable("manifest corrupt or unreadable")
 	}
 	plain, err := aead.Open(nil, data[:n], data[n:], aad)
 	if err != nil {
-		return nil, errors.New("manifest corrupt or does not match its key")
+		return nil, unreadable("manifest corrupt or does not match its key")
 	}
 	return plain, nil
 }
@@ -186,13 +194,13 @@ func cipherFor(dir string, create bool) (cipher.AEAD, error) {
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("manifest key %s is missing; restore it from a backup, or run `snare scan` to list canaries", path)
+		return nil, unreadable(fmt.Sprintf("manifest key %s is missing; run `snare restore <file>` with a backup, or `snare scan` to list canaries", path))
 	}
 	if err != nil {
 		return nil, err
 	}
 	if len(key) != 32 {
-		return nil, fmt.Errorf("manifest key %s is corrupt", path)
+		return nil, unreadable(fmt.Sprintf("manifest key %s is corrupt", path))
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -224,6 +232,47 @@ func newKey(path string) error {
 		return err
 	}
 	return os.Link(f.Name(), path)
+}
+
+// Restore adds the canaries in data, a manifest from a backup, that are not
+// already recorded, and returns how many it added. A manifest that its key
+// cannot open is replaced, since nothing can read it.
+func Restore(data []byte) (int, error) {
+	var b Manifest
+	if err := decode(data, &b); err != nil {
+		return 0, err
+	}
+	for _, c := range b.Canaries {
+		if c.ID == "" || !filepath.IsAbs(c.Path) {
+			return 0, errors.New("backup holds a canary without an ID or absolute path")
+		}
+	}
+	m, err := Load()
+	if errors.Is(err, ErrUnreadable) {
+		var dir string
+		if dir, err = state.Ensure(); err != nil {
+			return 0, err
+		}
+		for _, f := range []string{dataFile, keyFile} {
+			if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return 0, err
+			}
+		}
+		m = &Manifest{Version: currentVersion}
+	} else if err != nil {
+		return 0, err
+	}
+	added := 0
+	for _, c := range b.Canaries {
+		if m.FindByID(c.ID) == nil {
+			m.Canaries = append(m.Canaries, c)
+			added++
+		}
+	}
+	if m.DeviceID == "" {
+		m.DeviceID = b.DeviceID
+	}
+	return added, m.Save()
 }
 
 // AddPending writes a canary in pending state before bait is written to disk.

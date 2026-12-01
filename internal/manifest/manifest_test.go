@@ -3,6 +3,7 @@ package manifest_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -293,5 +294,52 @@ func TestConcurrentFirstSavesShareOneKey(t *testing.T) {
 		if _, err := manifest.Load(); err != nil {
 			t.Fatalf("Load: %v", err)
 		}
+	}
+}
+
+func TestRestoreReplacesManifestWithLostKey(t *testing.T) {
+	m, dir := tempManifest(t)
+	c := sampleCanary("token-001")
+	c.Path = filepath.Join(dir, ".aws", "credentials")
+	if err := m.Add(c); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "state", "sealed.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Load(); !errors.Is(err, manifest.ErrUnreadable) {
+		t.Fatalf("Load without key = %v, want ErrUnreadable", err)
+	}
+	for want := 1; want >= 0; want-- {
+		if n, err := manifest.Restore(backup); err != nil || n != want {
+			t.Fatalf("Restore = %d, %v; want %d", n, err, want)
+		}
+	}
+	got, err := manifest.Load()
+	if err != nil || len(got.Canaries) != 1 || got.Canaries[0].ID != c.ID {
+		t.Fatalf("after restore Load = %+v, %v", got, err)
+	}
+}
+
+func TestRestoreRejectsBadBackups(t *testing.T) {
+	m, dir := tempManifest(t)
+	if err := m.Add(sampleCanary("token-keep")); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{
+		`{"version":99,"canaries":[]}`,
+		`{"version":2,"canaries":[{"id":"","path":"/x"}]}`,
+		`{"version":2,"canaries":[{"id":"t","path":"relative/path"}]}`,
+	} {
+		if _, err := manifest.Restore([]byte(data)); err == nil {
+			t.Errorf("Restore(%s) succeeded", data)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state", "sealed.key")); err != nil {
+		t.Fatalf("key touched by a rejected restore: %v", err)
 	}
 }
