@@ -149,7 +149,7 @@ Commands:
   snare scan                   check canary integrity on disk
   snare repair                 safely re-sync token registrations + test health
   snare sync                   alias for snare repair
-  snare prove [flags]          guided proof flow for precision and MCP canaries
+  snare prove [flags]          guided proof flow for precision canaries
   snare events                 fetch recent alert events from snare.sh
   snare test                   fire a test alert to verify your webhook
   snare doctor [--test]        confidence screen: config, API, canaries, ownership, callbacks
@@ -168,23 +168,21 @@ Flags (arm):
   --webhook <url>              webhook URL (Discord, Slack, Telegram, or custom)
                                also: SNARE_WEBHOOK env var
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --all                        plant all canary types except deprecated ones
+  --all                        plant all canary types
   --select                     interactive checklist to pick which canaries to arm
   --dry-run                    show what would be planted without writing
   --state-dir <path>           folder for local state on first arm/init (default: ask, or a random bland name)
 
 Flags (prove):
-  --pack <pack>                proof pack: precision, mcp, or all (default: precision)
-  --type <type>                proof canary type: awsproc, ssh, k8s, git, npm, or mcp
+  --type <type>                proof canary type: awsproc, ssh, k8s, git, or npm
   --run                        execute safe trigger commands and verify callbacks
   --report                     print a first-success proof report
   --format text|json           output format for proof reports (json implies --report)
 
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload, mcp
-                               deprecated: openai, anthropic, huggingface, pypi, terraform
-  --all                        plant all canary types except deprecated ones
+  --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload
+  --all                        plant all canary types
   --dry-run                    show what would be planted without writing anything
 
 Flags (disarm/teardown):

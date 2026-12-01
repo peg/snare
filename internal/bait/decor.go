@@ -11,10 +11,9 @@ import (
 type Decor struct {
 	Comment string // may be empty
 	Account string
-	Service string
 }
 
-type decorPool struct{ comments, accounts, services []string }
+type decorPool struct{ comments, accounts []string }
 
 // {name} is replaced with the canary's profile name. An empty comment is a
 // valid choice: many real config blocks have none.
@@ -34,7 +33,7 @@ var decorPools = map[Type]decorPool{
 // NewDecor picks a random Decor for t. name fills {name} placeholders.
 func NewDecor(t Type, name string) Decor {
 	p := decorPools[t]
-	d := Decor{Comment: pick(p.comments), Account: pick(p.accounts), Service: pick(p.services)}
+	d := Decor{Comment: pick(p.comments), Account: pick(p.accounts)}
 	if name == "" && strings.Contains(d.Comment, "{name}") {
 		d.Comment = ""
 	}
