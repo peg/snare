@@ -110,6 +110,7 @@ Outbound webhook requests include `X-Snare-Signature: sha256=<hmac>` when the Cl
 | `aws` | `~/.aws/config` | `endpoint_url` redirect | Named-profile AWS SDK/CLI call | High |
 | `gcp` | `~/.config/gcloud/sa-*.json` | `token_uri` redirect | GCP OAuth token refresh | High |
 | `pypi-upload` | `~/.pypirc` or inert backup | named upload repository | Explicit internal-repository upload | High |
+| `git-credentials` | `~/.git-credentials` | credentialed callback URL | Secret-scanner verification or a fetch | High |
 
 On Windows, `~` is `%USERPROFILE%`, and the `gcp` canary uses `%APPDATA%` instead.
 

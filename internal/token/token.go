@@ -155,6 +155,12 @@ func NewGCPPrivateKeyID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// NewHexToken generates a 40-char lowercase hex access token, the shape
+// Gitea, Gogs and many self-hosted Git servers issue.
+func NewHexToken() (string, error) {
+	return NewGCPPrivateKeyID()
+}
+
 // NewFakeRSAPrivateKey generates a fully valid RSA-2048 PEM key for use as a
 // GCP canary. The key is generated fresh each time — it's a throwaway canary
 // credential with no real value. It passes all library validation, allowing

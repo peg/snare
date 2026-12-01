@@ -23,6 +23,7 @@ var allCanaryTypes = []bait.Type{
 	bait.TypeAWS,
 	bait.TypeGCP,
 	bait.TypePyPIUpload,
+	bait.TypeGitCreds,
 }
 
 // retiredCanaryTypes remain recognizable so existing manifests can be

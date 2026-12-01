@@ -3,6 +3,7 @@ package bait_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1077,5 +1078,46 @@ func TestRemoveDotenvCanaryAtLegacyPath(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Error("legacy ~/.env canary still exists after Remove")
+	}
+}
+
+// TruffleHog's URI detector pattern (pkg/detectors/uri). The planted line must
+// match it whole, or the scanner requests a truncated path and nothing fires.
+var uriDetector = regexp.MustCompile(`\bhttps?:\/\/[\w!#$%&()*+,\-./;<=>?@[\\\]^_{|}~]{0,50}:([\w!#$%&()*+,\-./:;<=>?[\\\]^_{|}~]{3,50})@[a-zA-Z0-9.-]+(?:\.[a-zA-Z]{2,})?(?::\d{1,5})?[\w/]+\b`)
+
+func TestGitCredsLineMatchesURIScanner(t *testing.T) {
+	p := bait.Params{
+		TokenID:     "0123456789abcdef0123456789abcdef",
+		CallbackURL: "https://edge.example.net/k7f2q9xw/0123456789abcdef0123456789abcdef",
+		FakeToken:   "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83",
+		Decor:       bait.NewDecor(bait.TypeGitCreds, ""),
+	}
+	placed, err := bait.Plant(bait.TypeGitCreds, p, filepath.Join(t.TempDir(), ".git-credentials"), true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSuffix(placed.Content, "\n")
+	want := "https://" + p.Account + ":" + p.FakeToken + "@edge.example.net/k7f2q9xw/" + p.TokenID
+	if line != want || strings.Contains(line, "\n") {
+		t.Fatalf("line = %q, want %q", line, want)
+	}
+	if got := uriDetector.FindString(placed.Content); got != line {
+		t.Fatalf("scanner match = %q, want the whole line", got)
+	}
+}
+
+func TestPlantRefusesAppendWithoutTrailingNewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".git-credentials")
+	if err := os.WriteFile(path, []byte("https://u:p@git.example.com"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := bait.Params{TokenID: "0123456789abcdef0123456789abcdef", CallbackURL: "https://edge.example.net/k7f2q9xw/0123456789abcdef0123456789abcdef",
+		FakeToken: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", Decor: bait.NewDecor(bait.TypeGitCreds, "")}
+	if _, err := bait.Plant(bait.TypeGitCreds, p, path, false); err == nil || !strings.Contains(err.Error(), "newline") {
+		t.Fatalf("Plant error = %v, want refusal", err)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "https://u:p@git.example.com" {
+		t.Fatalf("file changed: %q", data)
 	}
 }

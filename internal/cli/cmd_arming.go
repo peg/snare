@@ -44,6 +44,7 @@ var allSelectEntries = []selectEntry{
 	{bait.TypeAWS, "high", "~/.aws/config (endpoint_url)"},
 	{bait.TypeGCP, "high", "~/.config/gcloud/sa-*.json (token_uri)"},
 	{bait.TypePyPIUpload, "high", "~/.pypirc (named upload repository)"},
+	{bait.TypeGitCreds, "high", "~/.git-credentials (scanner-verified URL)"},
 }
 
 // runSelectTUI shows an interactive checklist and returns the chosen types.

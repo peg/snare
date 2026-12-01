@@ -36,7 +36,8 @@ func reliability(t string) string {
 	// High: fires on active credential use, requires agent to find+use the cred
 	case bait.TypeAWS, // endpoint_url fires on any AWS SDK call with that profile
 		bait.TypeGCP,        // token_uri fires on GCP SDK auth (needs explicit file load)
-		bait.TypePyPIUpload: // named repository fires on explicit publishing use
+		bait.TypePyPIUpload, // named repository fires on explicit publishing use
+		bait.TypeGitCreds:   // URL scanners and git fetch the credentialed URL
 		return "high"
 	default:
 		return "medium"
@@ -181,7 +182,8 @@ Flags (prove):
 
 Flags (plant):
   --label <name>               name your canary (e.g. prod-admin-legacy-2024) — defaults to hostname
-  --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload
+  --type <type>                canary type (default: awsproc): awsproc, ssh, k8s, git, npm, aws, gcp, pypi-upload,
+                               git-credentials
   --all                        plant all canary types
   --dry-run                    show what would be planted without writing anything
 
@@ -268,7 +270,13 @@ func Run(args []string, version string) {
 
 // buildParams generates all template parameters for a canary.
 func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, error) {
-	tokenID, err := token.NewID(label)
+	// Scanner-trap URLs carry no label: URL scanners cut a path at the first
+	// character outside [\w/], and the hostname label would name the machine.
+	idLabel := label
+	if bt == bait.TypeGitCreds {
+		idLabel = ""
+	}
+	tokenID, err := token.NewID(idLabel)
 	if err != nil {
 		return bait.Params{}, err
 	}
@@ -387,6 +395,12 @@ func buildParams(bt bait.Type, label string, cfg *config.Config) (bait.Params, e
 			p.ProfileName = sc + "-pkg"
 		}
 		p.FakeToken, err = token.NewNPMToken()
+		if err != nil {
+			return p, err
+		}
+
+	case bait.TypeGitCreds:
+		p.FakeToken, err = token.NewHexToken()
 		if err != nil {
 			return p, err
 		}

@@ -76,6 +76,16 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	isTest := strings.HasPrefix(token, "snare-test-")
 
+	if needsBasicChallenge(r) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Restricted"`)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store, max-age=0")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("401 Unauthorized\n"))
+		s.runAsync(func() { s.processAlert(token, ip, ua, method, path, now, isTest) })
+		return
+	}
 	if status, ctype, reqID, body := decoy(r, path); body != "" {
 		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Cache-Control", "no-store, max-age=0")
@@ -103,7 +113,17 @@ func (s *Server) handleCanary(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// needsBasicChallenge mirrors the Worker: URL scanners (TruffleHog) and Git
+// first fetch a credentialed URL without credentials, and report it as live
+// only when that is challenged and the credentialed fetch succeeds.
+func needsBasicChallenge(r *http.Request) bool {
+	_, _, rest := splitCallbackPath(r.URL.Path)
+	return r.Method == http.MethodGet && (rest == "" || rest == "/") &&
+		basicProbe.MatchString(r.Header.Get("User-Agent")) && r.Header.Get("Authorization") == ""
+}
+
 var (
+	basicProbe = regexp.MustCompile(`(?i)^(?:TruffleHog|git/)`)
 	k8sPath    = regexp.MustCompile(`^/[^/]+/[^/]+(?:/proof/[0-9a-f]{32})?/(?:api|apis|version|openapi)(?:/|$)`)
 	npmClient  = regexp.MustCompile(`(?i)^(?:npm|pnpm|yarn)/`)
 	kubeClient = regexp.MustCompile(`(?i)^kubectl/`)

@@ -65,6 +65,7 @@ const CANARY_TYPES = {
   huggingface: { emoji: "🤗", color: 0xFFD21E, name: "Hugging Face" },
   azure:     { emoji: "☁️",  color: 0x0078D4, name: "Azure"      },
   git:       { emoji: "🌿", color: 0xF05033, name: "Git"         },
+  "git-credentials": { emoji: "🌿", color: 0xF05033, name: "Git credentials" },
   terraform: { emoji: "🏗️",  color: 0x7B42BC, name: "Terraform"  },
 };
 
@@ -926,8 +927,16 @@ function decoyResponse(request, rest) {
   }
   if (/^(?:npm|pnpm|yarn)\//i.test(ua)) return json({ error: "Unauthorized" }, 401);
   if (AWS_CLIENT.test(ua) || /^AWS4-HMAC-SHA256 /.test(request.headers.get("authorization") || "")) return awsDenied(request);
+  // URL scanners (TruffleHog) and Git first fetch a credentialed URL without
+  // credentials. A Basic challenge there, and 200 with credentials, is what
+  // makes a scanner report the planted URL as live.
+  if (request.method === "GET" && /^\/?$/.test(rest) && BASIC_PROBE.test(ua) && !request.headers.has("authorization")) {
+    return new Response("401 Unauthorized\n", { status: 401, headers: { "www-authenticate": 'Basic realm="Restricted"',
+      "content-type": "text/plain; charset=utf-8", "cache-control": "no-store, max-age=0", "x-content-type-options": "nosniff" } });
+  }
   return gif();
 }
+const BASIC_PROBE = /^(?:TruffleHog|git\/)/i;
 
 // An unknown access key: JSON-protocol services (X-Amz-Target) answer 400,
 // query and XML services the STS-style 403.
