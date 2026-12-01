@@ -19,7 +19,10 @@ import (
 type canaryTypeMeta struct {
 	Emoji string
 	Name  string
+	Hint  string
 }
+
+const scannerHint = "Secret scanners test this URL when they find it. If you or your security tools just scanned this machine, that is the likely cause; if not, something is collecting credentials here."
 
 var canaryTypes = map[string]canaryTypeMeta{
 	"aws":             {Emoji: "🔑", Name: "AWS"},
@@ -39,7 +42,7 @@ var canaryTypes = map[string]canaryTypeMeta{
 	"docker":          {Emoji: "🐳", Name: "Docker"},
 	"azure":           {Emoji: "🔷", Name: "Azure"},
 	"git":             {Emoji: "🌿", Name: "Git"},
-	"git-credentials": {Emoji: "🌿", Name: "Git credentials"},
+	"git-credentials": {Emoji: "🌿", Name: "Git credentials", Hint: scannerHint},
 	"terraform":       {Emoji: "🧱", Name: "Terraform"},
 	"generic":         {Emoji: "🗝️", Name: "Generic"},
 }
@@ -278,6 +281,8 @@ func buildDiscordPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bo
 	}
 	if e.Notice != "" {
 		fields = append(fields, map[string]interface{}{"name": "Note", "value": coalescedNote, "inline": false})
+	} else if ct.Hint != "" && !e.IsTest {
+		fields = append(fields, map[string]interface{}{"name": "Likely cause", "value": ct.Hint, "inline": false})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]interface{}{
@@ -332,6 +337,8 @@ func buildSlackPayload(e event, reg *tokenReg, ct canaryTypeMeta, fromCloud bool
 	}
 	if e.Notice != "" {
 		fields = append(fields, map[string]string{"title": "Note", "value": coalescedNote, "short": "false"})
+	} else if ct.Hint != "" && !e.IsTest {
+		fields = append(fields, map[string]string{"title": "Likely cause", "value": ct.Hint, "short": "false"})
 	}
 	if fromCloud && !e.IsTest {
 		fields = append(fields, map[string]string{

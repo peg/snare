@@ -581,4 +581,10 @@ describe("alert formatting", () => {
     expect(slack.find(f => f.value.includes("Evil")).value).toContain("&lt;b&gt;");
   });
 
+  it("tells the owner a git-credentials hit may be their own secret scanner", () => {
+    const event = { token: "tok_fmt00002", timestamp: "2026-12-01T00:00:00Z", method: "GET", userAgent: "TruffleHog", botScore: null };
+    const discord = buildDiscordPayload(event, {}, CANARY_TYPES["git-credentials"], false);
+    expect(discord.embeds[0].fields.find(f => f.name === "Likely cause").value).toMatch(/secret scanners/i);
+    expect(buildDiscordPayload(event, {}, CANARY_TYPES.ssh, false).embeds[0].fields.some(f => f.name === "Likely cause")).toBe(false);
+  });
 });

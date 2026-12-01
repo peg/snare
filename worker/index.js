@@ -65,7 +65,8 @@ const CANARY_TYPES = {
   huggingface: { emoji: "🤗", color: 0xFFD21E, name: "Hugging Face" },
   azure:     { emoji: "☁️",  color: 0x0078D4, name: "Azure"      },
   git:       { emoji: "🌿", color: 0xF05033, name: "Git"         },
-  "git-credentials": { emoji: "🌿", color: 0xF05033, name: "Git credentials" },
+  "git-credentials": { emoji: "🌿", color: 0xF05033, name: "Git credentials",
+    hint: "Secret scanners test this URL when they find it. If you or your security tools just scanned this machine, that is the likely cause; if not, something is collecting credentials here." },
   terraform: { emoji: "🏗️",  color: 0x7B42BC, name: "Terraform"  },
 };
 
@@ -632,6 +633,7 @@ export function buildDiscordPayload(event, meta, type, fromCloud) {
     fields.push({ name: "New destination", value: event.new_destination_host, inline: false });
   }
   if (event.notice) fields.push({ name: "Note", value: COALESCED, inline: false });
+  if (type.hint && !isTest && !event.notice) fields.push({ name: "Likely cause", value: type.hint, inline: false });
 
   // SDK hints — show what SDK/service was being called (from headers, not body)
   if (event.sdkHints?.amzTarget) {
@@ -699,6 +701,7 @@ export function buildSlackPayload(event, meta, type, fromCloud) {
     fields.push({ title: "New destination", value: event.new_destination_host, short: false });
   }
   if (event.notice) fields.push({ title: "Note", value: COALESCED, short: false });
+  if (type.hint && !isTest && !event.notice) fields.push({ title: "Likely cause", value: type.hint, short: false });
 
   if (fromCloud && !isTest) {
     fields.push({ title: "⚠️ Source", value: `Cloud infrastructure: ${slackText(event.asnOrg)}`, short: false });
@@ -749,6 +752,7 @@ function buildTelegramPayload(event, meta, type, fromCloud) {
 
   if (event.new_destination_host) lines.push(`<b>New destination:</b> ${escapeHTML(event.new_destination_host)}`);
   if (event.notice) lines.push(`<i>${COALESCED}</i>`);
+  if (type.hint && !isTest && !event.notice) lines.push("", `<b>Likely cause:</b> ${escapeHTML(type.hint)}`);
 
   if (fromCloud && !isTest) {
     lines.push("", `<b>Cloud infrastructure</b> — actor identity is unknown`);
