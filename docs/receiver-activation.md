@@ -1,8 +1,10 @@
-# Receiver activation and migration
+# Receiver activation
 
-`worker/wrangler.jsonc` deploys the D1 receiver. `worker/wrangler.d1.example.jsonc`
-is a closed-enrollment example for your own account. Both fit the Cloudflare
-free plan; see [Free plan headroom](#free-plan-headroom).
+The Worker receiver stores all state in D1 (`SNARE_DB`). Without that binding
+the API, health and callback routes return 503. `worker/wrangler.jsonc` deploys
+the managed receiver and `worker/wrangler.d1.example.jsonc` is a closed-enrollment
+example for your own account. Both fit the Cloudflare free plan; see
+[Free plan headroom](#free-plan-headroom).
 
 ## Default admission bounds
 
@@ -39,7 +41,7 @@ enough that their worst case fits your D1 plan's daily write quota, and confirm
 with staging metrics.
 
 The HTTP receiver allows at most three destinations per event. Event and
-attempt admission uses database transactions; it does not rely on KV counters.
+attempt admission uses database transactions.
 Revoking or repairing tokens cannot reset event or delivery budgets. Retention
 is seven days, with bounded scheduled cleanup; cleanup lag can cause admission
 to stop earlier. Revoked ownership records are intentionally permanent so old
@@ -68,70 +70,13 @@ availability tradeoff to keep stored evidence and outbound work bounded.
    D1, Queue (if used), rate-limit namespaces, domain, and secret values. Start
    enrollment closed or invite-only. Keep existing devices authorized.
 3. Create the database and apply `worker/migrations/0001_state.sql` with Wrangler
-   D1 migrations. Set `STORAGE_BACKEND=d1` and bind `SNARE_DB`. Missing required
-   bindings must produce 503; never silently fall back to KV after cutover.
+   D1 migrations and bind `SNARE_DB`. Missing required bindings produce 503.
 4. Use a dedicated test notification sink. Verify ownership, quotas, failure
    recovery, event history and correlated real-client proofs. Keep the Cron
    trigger enabled. See [delivery checks](webhook-delivery.md).
 5. Measure actual Worker CPU, D1 rows read/written, queue operations, and storage.
    Include index writes and other applications sharing the account. Local tests
    cannot establish production CPU usage or account entitlements.
-
-## Existing KV data
-
-A fresh empty database must not replace existing device hashes or token owners.
-A migration requires a consistent complete KV snapshot, not just active webhook
-keys. Device secrets and webhook URLs are sensitive even though the repository
-is public; save exports locally with owner-only permissions and never attach
-them to issues, pull requests, or CI logs.
-
-Use an explicit maintenance window: pause management writes and event ingestion
-while taking and importing the final snapshot. Return temporary errors during
-that window so clients do not mistake missing ingestion for success. A prior
-staging rehearsal can use a suitably protected copy. Do not export live state
-and then let KV continue changing before cutover without a reconciliation plan.
-
-The [local migration helper and backup format](../worker/scripts/README.md) use a JSON array of `{ "name": "KV key",
-"value": "JSON value" }` records (values may also be parsed objects). It requires
-a complete set of referenced device records and rejects owner conflicts,
-unknown key types, malformed state, or capacity violations. It reconstructs
-revoked ownership from event history where the old registration was deleted.
-It creates a new SQL file with mode 0600 and prints only counts and safe errors.
-It does not contact Cloudflare or replay old notifications.
-
-```sh
-# 1. Read-only export (token scope: Workers KV Storage Read)
-CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... \
-  node worker/scripts/export-kv.mjs <kv-namespace-id> /private/path/snare-kv.json
-# 2. Offline conversion (pass --limits with the target's STORE_LIMITS, if any)
-node worker/scripts/migrate-kv-to-d1.mjs /private/path/snare-kv.json /private/path/snare-import.sql
-# 3. Schema, then the import, into a NEW empty database
-npx wrangler d1 migrations apply <db> --remote -c <private-config>
-npx wrangler d1 execute <db> --remote --file /private/path/snare-import.sql -c <private-config>
-```
-
-`worker/migration.rehearsal.test.js` runs this whole path in CI against real
-workerd D1, using a synthetic namespace with legacy `registered_at` device records,
-`use-global` routes and `evr:` events, then authenticates original device secrets, rejects an owner
-takeover, serves imported history, delivers a new callback, and confirms a
-second import is refused.
-
-KV registrations carried a one-year TTL; D1 registrations do not expire.
-Review existing `use-global` registrations before listing their owners in
-`GLOBAL_WEBHOOK_DEVICE_IDS`.
-
-Apply generated SQL only to an initialized **empty** D1 schema. Rehearse the
-exact export, conversion and import before production. Compare device/token and
-event counts, verify original secrets still authenticate, and verify revoked
-tokens cannot change owner. Review old events outside the new retention window;
-do not silently drop ownership records or truncate a failed migration.
-
-After validation, switch the Worker to the imported D1 binding and the desired
-enrollment/rate policy in one controlled release. Retain the private KV snapshot
-for recovery. A code rollback after D1 starts receiving writes must retain D1:
-reverting to the old KV backend would abandon newer ownership and evidence.
-Rollback across the storage boundary requires a reconciled backup, not only an
-older Worker version.
 
 ## Hosted production storage
 
@@ -173,9 +118,8 @@ every quota.
 
 New `use-global` registrations require the authenticated device ID in
 `GLOBAL_WEBHOOK_DEVICE_IDS`. Existing global registrations can retain their
-current route for compatibility. Audit those legacy registrations before
-migration: their existing value does not by itself prove operator approval.
-Do not import an unreviewed global route into an operator paging destination.
+current route for compatibility. Audit those legacy registrations: their
+existing value does not by itself prove operator approval.
 
 See [Cloudflare abuse controls](cloudflare-abuse-controls.md) for source limits,
 invite enrollment, and disabled edge-rule examples that preserve SDK callbacks.

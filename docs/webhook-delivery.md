@@ -6,15 +6,9 @@ That acknowledges stored evidence, not successful notification. Unknown or
 revoked tokens return a harmless response without creating events or messages.
 Admission exhaustion returns 429; storage failure returns 503.
 
-The checked-in managed `worker/wrangler.jsonc` still uses KV. These guarantees
-become active only after the separate D1 migration and binding change described
-in [the activation guide](receiver-activation.md). KV mode is best effort and
-cannot provide atomic first ownership claims or exact persistent quotas.
-
 Tamper notices (a token revoked, redirected or retyped, or the device secret rotated) go
 to the previous webhooks as a single best-effort attempt, not through the
-outbox, coalesced to one per destination per minute. KV-mode Workers send no
-rotation notice, because KV has no per-device token index.
+outbox, coalesced to one per destination per minute.
 
 ## Two delivery modes
 

@@ -11,7 +11,7 @@ import { dispatchOutbox, consumeQueue } from "./outbox.js";
  *   Canary callback requests (/{path}/{token}) NEVER have their bodies read,
  *   logged, stored, or forwarded. The worker captures only connection
  *   metadata (IP, User-Agent, method, country, ASN) from HEADERS.
- *   D1 deployments acknowledge callbacks after durable event admission.
+ *   Callbacks are acknowledged after durable event admission.
  *   This is a deliberate design choice — canary callbacks may carry
  *   real credentials or sensitive data in their bodies, and we must
  *   never have access to that data, even transiently in memory.
@@ -153,16 +153,15 @@ export default {
       const callbackOnly = !!env.API_HOSTS && !env.API_HOSTS.split(",").map(h => h.trim().toLowerCase()).includes(url.hostname);
       const match = callbackMatch(url.pathname);
       if (callbackOnly && !match) return new Response("not found", { status: 404 });
-      if (env.STORAGE_BACKEND === "d1" && !env.SNARE_DB) {
+      if (!env.SNARE_DB) {
+        if (!match && url.pathname !== "/health" && !url.pathname.startsWith("/api/")) return new Response("not found", { status: 404 });
         throw new PolicyError(503, "storage_unavailable", "transactional storage is not configured");
       }
-      if (env.SNARE_DB) {
-        try { storeLimits(env); } catch { throw new PolicyError(503, "configuration_invalid", "STORE_LIMITS is invalid"); }
-      }
+      try { storeLimits(env); } catch { throw new PolicyError(503, "configuration_invalid", "STORE_LIMITS is invalid"); }
       if (url.pathname === "/health") {
         return json({ status: "ok", environment: env.SNARE_ENVIRONMENT || "production",
-          version: env.CF_VERSION_METADATA || {}, storage: env.SNARE_DB ? "d1" : "kv",
-          delivery: env.SNARE_DB ? (env.WEBHOOK_DELIVERY_QUEUE ? "queue" : "outbox") : "best_effort",
+          version: env.CF_VERSION_METADATA || {}, storage: "d1",
+          delivery: env.WEBHOOK_DELIVERY_QUEUE ? "queue" : "outbox",
           enrollment: env.ENROLLMENT_MODE || "open", maintenance: env.MAINTENANCE === "1", ts: new Date().toISOString() });
       }
       if (env.MAINTENANCE === "1") throw new PolicyError(503, "maintenance", "receiver is in maintenance; retry later", 300);
@@ -184,13 +183,7 @@ export default {
         // storage. An acknowledgement describes ingestion, not webhook receipt.
         const metadata = extractMetadata(request, url);
         metadata.proof_id = (match[2] || "").match(/^\/proof\/([0-9a-f]{32})(?:\/|$)/)?.[1] || null;
-        if (env.SNARE_DB) {
-          await processAlert(match[1], metadata, env, ctx);
-        } else {
-          // Legacy self-hosting mode remains explicitly best effort.
-          ctx.waitUntil(processAlert(match[1], metadata, env, ctx).catch(() =>
-            console.error("ALERT_ERROR token=***")));
-        }
+        await processAlert(match[1], metadata, env, ctx);
         return decoyResponse(request, match[2] || "");
       }
       return new Response("not found", { status: 404 });
@@ -297,8 +290,7 @@ async function validateAuth(request, env, deviceId) {
   const match = (request.headers.get("authorization") || "").match(/^Bearer ([\x21-\x7e]{32,256})$/i);
   if (!match) return { ok: false, error: "missing or invalid Authorization header" };
   if (typeof deviceId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(deviceId)) return { ok: false, error: "invalid device_id" };
-  const stored = env.SNARE_DB ? await storeFor(env).getDevice(deviceId)
-    : await readKVRecord(env, `device:${deviceId}`);
+  const stored = await storeFor(env).getDevice(deviceId);
   if (!stored) return { ok: false, error: "unknown device_id" };
   const hash = await hashSecret(match[1]);
   // Native verification provides constant-time comparison in both Workers and
@@ -365,64 +357,15 @@ async function processAlert(token, metadata, env, ctx) {
     token_revision: revision, is_test: token.startsWith("snare-test-"), classification,
     notification_suppressed: suppression };
   // No body, authorization value, or arbitrary request property is copied.
-  if (env.SNARE_DB) {
-    const messages = suppression ? [] : await Promise.all(webhooks.map(url =>
-      createDeliveryMessage(url, event, meta, { tokenRevision: revision })));
-    const admitted = await storeFor(env).saveEvent(event, messages);
-    if (!admitted) console.error("EVENT_ADMISSION_LIMITED");
-    if (!admitted) throw new PolicyError(429, "event_admission_limited", "event admission limit reached or registration changed", 60);
-    if (messages.length) ctx.waitUntil(dispatchOutbox(env, { resolveWebhooks, forwardAlert }).catch(() => console.error("DELIVERY_DISPATCH_FAILED")));
-    return;
-  }
-  if (env.SNARE_KV) {
-    await env.SNARE_KV.put(eventKey(token, Date.now(), event.id), JSON.stringify({ ...event, delivery_mode: "best_effort" }),
-      { expirationTtl: 60 * 60 * 24 * 90 });
-  }
-  if (!suppression) {
-    const results = await Promise.allSettled(webhooks.map(url => forwardAlert(url, event, meta, env)));
-    if (results.some(result => result.status === "rejected")) console.error("WEBHOOK_FAILED url=*** token=***");
-  }
-}
-
-// ─── Event keys ──────────────────────────────────────────────────────────────
-
-const MAX_TS = 9999999999999;
-
-// KV lists keys in lexicographic order. Event keys store an inverted
-// timestamp so a plain list returns the newest events first.
-export function eventKey(token, ms, id) {
-  return `evr:${token}:${String(MAX_TS - ms).padStart(13, "0")}:${id}`;
-}
-
-// Returns up to n event key names, newest first. Keys written before v0.5.1
-// used `event:{token}:{ms}:{uuid}` (oldest first); they expire within 90 days
-// and are paged in full only when the new prefix has fewer than n keys.
-export async function newestEventKeys(env, token, n) {
-  const current = await env.SNARE_KV.list({ prefix: `evr:${token}:`, limit: n });
-  const names = current.keys.map(k => k.name);
-  if (names.length >= n) return names.slice(0, n);
-
-  let legacy = [];
-  let cursor;
-  for (let pages = 0; ; pages++) {
-    if (pages >= 10) throw new PolicyError(503, "history_migration_required", "history requires indexed storage migration");
-    const page = await env.SNARE_KV.list({ prefix: `event:${token}:`, cursor });
-    legacy = legacy.concat(page.keys.map(k => k.name)).slice(-n);
-    if (page.list_complete !== false || !page.cursor) break;
-    cursor = page.cursor;
-  }
-  return names.concat(legacy.reverse()).slice(0, n);
+  const messages = suppression ? [] : await Promise.all(webhooks.map(url =>
+    createDeliveryMessage(url, event, meta, { tokenRevision: revision })));
+  const admitted = await storeFor(env).saveEvent(event, messages);
+  if (!admitted) console.error("EVENT_ADMISSION_LIMITED");
+  if (!admitted) throw new PolicyError(429, "event_admission_limited", "event admission limit reached or registration changed", 60);
+  if (messages.length) ctx.waitUntil(dispatchOutbox(env, { resolveWebhooks, forwardAlert }).catch(() => console.error("DELIVERY_DISPATCH_FAILED")));
 }
 
 // ─── Events lookup ───────────────────────────────────────────────────────────
-
-// Registrations written by older Workers carry a 365-day TTL. Rewriting the
-// record once without expirationTtl clears it; `persistent` marks the rewrite
-// so later reads cost no write. Only called after the owner authenticated.
-async function persistRegistration(env, token, reg) {
-  if (!reg || reg.persistent) return;
-  await env.SNARE_KV.put(`webhook:${token}`, JSON.stringify({ ...reg, persistent: true }));
-}
 
 async function handleEvents(token, request, env) {
   const proofId = new URL(request.url).searchParams.get("proof_id");
@@ -431,21 +374,12 @@ async function handleEvents(token, request, env) {
   if (!auth.ok) return json({ error: auth.error }, 401);
   await enforceDeviceRateLimit(env, auth.deviceId, "events");
   const record = await getTokenRecord(token, env);
-  let legacyEvents;
-  let owner = record?.device_id;
-  if (!owner && !env.SNARE_DB) {
-    legacyEvents = await recentKVEvents(env, token);
-    const owners = new Set(legacyEvents.map(event => event.device_id).filter(Boolean));
-    if (owners.size === 1) owner = [...owners][0];
-  }
+  const owner = record?.device_id;
   if (!owner) return json({ error: "token not registered" }, 401);
   if (owner !== auth.deviceId) return json({ error: "invalid device secret" }, 401);
-  const events = env.SNARE_DB ? await storeFor(env).getEvents(token, { proofId })
-    : (legacyEvents || await recentKVEvents(env, token)).filter(event => event.device_id === owner && (proofId === null || event.proof_id === proofId)).slice(0, 10);
-  if (record?.revoked && proofId === null && events.length === 0) return json({ error: "token not registered" }, 401);
-  const registered = Boolean(record && !record.revoked);
-  if (registered && !env.SNARE_DB) await persistRegistration(env, token, record);
-  return json({ token, registered, count: events.length, events, storage: env.SNARE_DB ? "d1" : "kv" });
+  const events = await storeFor(env).getEvents(token, { proofId });
+  if (record.revoked && proofId === null && events.length === 0) return json({ error: "token not registered" }, 401);
+  return json({ token, registered: !record.revoked, count: events.length, events, storage: "d1" });
 }
 
 // ─── Device creation ────────────────────────────────────────────────────────
@@ -457,12 +391,7 @@ async function handleCreateDevice(request, env) {
   const { device_secret } = validateManagementBody("devices", await readManagementJSON(request));
   const deviceId = `dev-${crypto.randomUUID().replaceAll("-", "")}`;
   const secretHash = await hashSecret(device_secret);
-  if (env.SNARE_DB) {
-    if (!await storeFor(env).createDevice(deviceId, secretHash)) return json({ error: "device capacity reached" }, 429);
-  } else {
-    if (!env.SNARE_KV) return json({ error: "storage not configured" }, 503);
-    await env.SNARE_KV.put(`device:${deviceId}`, JSON.stringify({ secret_hash: secretHash, created_at: new Date().toISOString() }));
-  }
+  if (!await storeFor(env).createDevice(deviceId, secretHash)) return json({ error: "device capacity reached" }, 429);
   // CALLBACK_BASE is set at deploy so the planted host stays out of the source.
   return json({ status: "created", device_id: deviceId, ...(env.CALLBACK_BASE && { callback_base: env.CALLBACK_BASE }) });
 }
@@ -487,18 +416,8 @@ async function handleRegister(request, env, ctx) {
     existing.canary_type !== body.canary_type || existing.label !== body.label;
   const record = { ...body, registered_at: new Date().toISOString(), revoked: false,
     revision: (existing?.revision || 1) + (existing && changed ? 1 : 0) };
-  if (env.SNARE_DB) {
-    const result = await storeFor(env).registerToken(token_id, record);
-    if (result !== "registered") return json({ error: result === "owner_mismatch" ? "token belongs to another device" : "token capacity reached" }, result === "owner_mismatch" ? 403 : 429);
-  } else {
-    if (!env.SNARE_KV) return json({ error: "storage not configured" }, 503);
-    const history = existing ? [] : await readLegacyEvents(env, token_id);
-    if (history.some(event => !event.device_id || event.device_id !== device_id)) return json({ error: "token history belongs to another device" }, 403);
-    // Immutable tombstone in legacy mode. KV cannot serialize concurrent first
-    // claims; managed deployments requiring atomic claims must enable D1.
-    await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
-    await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, persistent: true }));
-  }
+  const result = await storeFor(env).registerToken(token_id, record);
+  if (result !== "registered") return json({ error: result === "owner_mismatch" ? "token belongs to another device" : "token capacity reached" }, result === "owner_mismatch" ? 403 : 429);
   // A type change can reclassify real use as a probe, which also silences it.
   // Untyped legacy records were imported as generic and get their type on re-arm.
   if (existing && !existing.revoked && existing.webhook_url !== webhook_url) {
@@ -517,12 +436,7 @@ async function handleRevoke(request, env, ctx) {
   await enforceDeviceRateLimit(env, device_id, "revoke");
   const record = await getTokenRecord(token_id, env);
   if (record && record.device_id !== device_id) return json({ error: "token belongs to another device" }, 403);
-  if (env.SNARE_DB) {
-    if (record && !await storeFor(env).revokeToken(token_id, device_id)) return json({ error: "token belongs to another device" }, 403);
-  } else if (record) {
-    await env.SNARE_KV.put(`owner:${token_id}`, JSON.stringify({ device_id }));
-    await env.SNARE_KV.put(`webhook:${token_id}`, JSON.stringify({ ...record, revoked: true, persistent: true, revision: (record.revision || 0) + 1 }));
-  }
+  if (record && !await storeFor(env).revokeToken(token_id, device_id)) return json({ error: "token belongs to another device" }, 403);
   if (record && !record.revoked) await sendTamperAlert(request, env, ctx, [[token_id, record]], "revoked");
   return json({ status: "revoked", token_id });
 }
@@ -576,17 +490,10 @@ async function handleRotateSecret(request, env, ctx) {
   if (!auth.ok) return json({ error: auth.error }, 401);
   await enforceDeviceRateLimit(env, device_id, "rotate");
   const secret_hash = await hashSecret(new_secret);
-  if (env.SNARE_DB) await storeFor(env).rotateDevice(device_id, secret_hash);
-  else {
-    const record = await readKVRecord(env, `device:${device_id}`);
-    await env.SNARE_KV.put(`device:${device_id}`, JSON.stringify({ ...record, secret_hash, rotated_at: new Date().toISOString() }));
-  }
-  // Legacy KV has no per-device token index, so only D1 deployments notify.
-  if (env.SNARE_DB) {
-    let tokens = null;
-    try { tokens = await storeFor(env).activeTokens(device_id); } catch { console.error("TAMPER_ALERT_FAILED reason=lookup"); }
-    if (tokens) await sendTamperAlert(request, env, ctx, tokens.map(row => [row.token, row]), "secret_rotated");
-  }
+  await storeFor(env).rotateDevice(device_id, secret_hash);
+  let tokens = null;
+  try { tokens = await storeFor(env).activeTokens(device_id); } catch { console.error("TAMPER_ALERT_FAILED reason=lookup"); }
+  if (tokens) await sendTamperAlert(request, env, ctx, tokens.map(row => [row.token, row]), "secret_rotated");
   return json({ status: "rotated", device_id });
 }
 
@@ -602,53 +509,8 @@ async function resolveWebhooks(token, env, known) {
   return { webhooks, meta, registered: true, revision: record.revision || 1 };
 }
 
-async function readKVRecord(env, key) {
-  if (!env.SNARE_KV) return null;
-  const raw = await env.SNARE_KV.get(key);
-  if (raw === null || raw === undefined) return null;
-  try { return JSON.parse(raw); } catch { throw new Error("invalid stored record"); }
-}
-
-async function getTokenRecord(token, env) {
-  if (env.SNARE_DB) return storeFor(env).getToken(token);
-  const record = await readKVRecord(env, `webhook:${token}`);
-  const owner = await readKVRecord(env, `owner:${token}`);
-  if (owner && record && owner.device_id !== record.device_id) throw new Error("ownership conflict");
-  return record || (owner ? { ...owner, revoked: true } : null);
-}
-
-async function recentKVEvents(env, token) {
-  if (!env.SNARE_KV?.list) return [];
-  const events = [];
-  for (const name of await newestEventKeys(env, token, 20)) {
-    const event = await readKVRecord(env, name);
-    if (event) events.push({ ...event, id: event.id || name.split(":").at(-1) });
-  }
-  return events.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.id.localeCompare(a.id));
-}
-
-async function readLegacyEvents(env, token) {
-  if (!env.SNARE_KV?.list) return [];
-  const events = [];
-  let keysRead = 0;
-  // Compatibility path only: paginate before sorting, never call the oldest
-  // first page 'recent'. D1 provides the indexed path for larger histories.
-  for (const prefix of [`evr:${token}:`, `event:${token}:`]) {
-    let cursor;
-    for (let page = 0; ; page++) {
-      const result = await env.SNARE_KV.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
-      keysRead += result.keys.length;
-      if (keysRead > 900 || page >= 10) throw new PolicyError(503, "history_migration_required", "history requires indexed storage migration");
-      for (const key of result.keys) {
-        const event = await readKVRecord(env, key.name);
-        if (event) events.push({ ...event, id: event.id || key.name.split(":").at(-1) });
-      }
-      if (result.list_complete !== false) break;
-      if (!result.cursor || result.cursor === cursor) throw new PolicyError(503, "history_migration_required", "history requires indexed storage migration");
-      cursor = result.cursor;
-    }
-  }
-  return events.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.id.localeCompare(a.id));
+function getTokenRecord(token, env) {
+  return storeFor(env).getToken(token);
 }
 
 // ─── Alert formatting ────────────────────────────────────────────────────────

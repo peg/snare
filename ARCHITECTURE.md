@@ -54,21 +54,13 @@ Deployed at `snare.sh`. Receives callbacks when bait is accessed.
 
 **Auth model:**
 
-Device secret is generated client-side (`crypto/rand`, 32 bytes) during `snare init`. SHA-256 hash stored in KV keyed by device ID on first use. Subsequent calls validate against the stored hash.
+Device secret is generated client-side (`crypto/rand`, 32 bytes) during `snare init`. SHA-256 hash stored in D1 keyed by device ID on first use. Subsequent calls validate against the stored hash.
 
 Device IDs are server-assigned via `POST /api/devices` — clients cannot choose or squat IDs. Falls back to local random ID if server is unreachable at init time.
 
 `{path}` is a random segment chosen per install at enrollment (`c` on older installs). Receivers accept any segment of letters and digits other than `api`, so the token alone identifies the canary and the path only keeps installs from sharing a URL shape. The callback route has **no auth** by design — SDKs and tools must hit this URL without knowing it's a canary.
 
-**KV namespace: `snare-events`**
-
-| Key pattern | Value | TTL |
-|---|---|---|
-| `device:{device_id}` | `{secret_hash, created_at}` | No expiry |
-| `webhook:{token_id}` | `{webhook_url, device_id, canary_type, label, registered_at, persistent}` | none (older records with a 365-day TTL are rewritten on the owner's next events read) |
-| `event:{token}:{timestamp}:{uuid}` | event JSON (see below) | 90 days |
-| `dedup:{token}:{ip}:{minute}` | `1` | 120 seconds |
-| `rl:{scope}:{window}` | request count | 2× window duration |
+**Storage:** D1 (`SNARE_DB`, schema in `worker/migrations/`) holds devices, token ownership (revoked tokens keep their owner), events, the delivery outbox and attempt records, and trigger-maintained quota counters. Without `SNARE_DB` the API, health and callback routes return 503. See [receiver activation](docs/receiver-activation.md) for admission bounds and retention.
 
 **Event JSON fields:** `token`, `is_test`, `timestamp`, `ip`, `userAgent`, `method`, `path`, `country`, `city`, `asn`, `asnOrg`, `botScore`, `sdkHints`
 
@@ -80,7 +72,7 @@ Device IDs are server-assigned via `POST /api/devices` — clients cannot choose
 
 **Webhook delivery:**
 
-1. Load per-token webhook registration from KV (`webhook:{token_id}`)
+1. Load per-token webhook registration from D1
 2. Fall back to global `WEBHOOK_URLS` CF secret if no per-token registration
 3. Fire all webhooks in parallel via `Promise.allSettled`
 4. Failures logged to CF Workers Logs but don't affect the response
@@ -260,11 +252,9 @@ All tokens use `crypto/rand`. Formats match real credentials exactly — no give
 
 1. **State folder reveals bait to a targeted attacker** — The manifest is encrypted, with its key in the same folder, so it does not read as a list of bait. A local process that knows snare's format can still find the canaries: it can decrypt the manifest, search the home directory for the `callback_base` in `config.json` (every planted URL contains it), or compare the pre-plant copies in `backups/` with the files they are named after. Mitigation: protect the state folder with file integrity monitoring.
 
-2. **KV eventual consistency** — Cloudflare KV is eventually consistent. Rate limiting and dedup counters can race under high concurrency. Strict atomicity requires Durable Objects (planned for v2).
+2. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment and a random path per install, and self-hosters can use their own domain. The token keeps a recognizable shape (label and 32 hex characters). See [docs/custom-domain.md](docs/custom-domain.md).
 
-3. **Domain fingerprinting** — `snare.sh` is a known domain. New hosted canaries use a neutral callback host assigned at enrollment and a random path per install, and self-hosters can use their own domain. The token keeps a recognizable shape (label and 32 hex characters). See [docs/custom-domain.md](docs/custom-domain.md).
-
-4. **GitHub/Stripe canaries are weaker** — these don't redirect SDK calls; they rely on agents following embedded URLs. A sophisticated attacker inspecting credentials before use may not trigger them.
+3. **GitHub/Stripe canaries are weaker** — these don't redirect SDK calls; they rely on agents following embedded URLs. A sophisticated attacker inspecting credentials before use may not trigger them.
 
 ---
 

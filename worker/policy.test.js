@@ -211,8 +211,8 @@ describe("native rate-limit binding policy", () => {
   });
 
   it("has no persistent-counter fallback for self-hosting without bindings", async () => {
-    const forbidden = vi.fn(() => { throw new Error("KV must not be touched"); });
-    const env = { SNARE_KV: { get: forbidden, put: forbidden } };
+    const forbidden = vi.fn(() => { throw new Error("storage must not be touched"); });
+    const env = { SNARE_DB: { prepare: forbidden, batch: forbidden } };
     expect(await enforceSourceRateLimit(request("{}"), env, "api")).toEqual({ enforced: false });
     expect(await enforceDeviceRateLimit(env, "dev-fixture", "events")).toEqual({ enforced: false });
     expect(forbidden).not.toHaveBeenCalled();

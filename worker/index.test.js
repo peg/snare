@@ -9,10 +9,32 @@ import worker, {
   shouldFilter,
   validateAuth,
 } from "./index.js";
+import { D1Store } from "./store.js";
+import { SQLiteD1 } from "./test-support/sqlite.js";
 
+const databases = [];
 afterEach(() => {
   vi.unstubAllGlobals();
+  databases.splice(0).forEach(db => db.close());
 });
+
+function d1Env(overrides = {}) {
+  const db = new SQLiteD1();
+  databases.push(db);
+  return { SNARE_DB: db, ...overrides };
+}
+
+const storeOf = env => new D1Store(env.SNARE_DB);
+
+async function sha256(input) {
+  const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function seedToken(env, token, record) {
+  if (!await storeOf(env).getDevice(record.device_id)) await storeOf(env).createDevice(record.device_id, await sha256(`${record.device_id}-secret`));
+  expect(await storeOf(env).registerToken(token, record)).toBe("registered");
+}
 
 // ─── Log hygiene ────────────────────────────────────────────────────────────
 
@@ -23,14 +45,12 @@ describe("log hygiene", () => {
     expect(source).not.toContain("ALERT_ERROR token=${token}");
     expect(source).not.toContain('console.log("UNREGISTERED_TOKEN", token');
     expect(source).not.toContain("WEBHOOK_FAILED url=${webhooks[i]} token=${token}");
-    expect(source).toContain("ALERT_ERROR token=***");
-    expect(source).toContain("WEBHOOK_FAILED url=*** token=***");
   });
 });
 
 describe("maintenance", () => {
   it("refuses API and callback writes but keeps health up", async () => {
-    const env = { MAINTENANCE: "1" };
+    const env = d1Env({ MAINTENANCE: "1" });
     for (const path of ["/api/devices", "/c/tok_maintenance01"]) {
       const response = await worker.fetch(new Request(`https://snare.sh${path}`, { method: "POST" }), env, { waitUntil() {} });
       expect(response.status).toBe(503);
@@ -39,8 +59,22 @@ describe("maintenance", () => {
     }
     const health = await worker.fetch(new Request("https://snare.sh/health"), env, { waitUntil() {} });
     expect(await health.json()).toMatchObject({ status: "ok", maintenance: true });
-    const other = await worker.fetch(new Request("https://snare.sh/api/events/tok_maintenance01"), { MAINTENANCE: "true" }, { waitUntil() {} });
+    const other = await worker.fetch(new Request("https://snare.sh/api/events/tok_maintenance01"), d1Env({ MAINTENANCE: "true" }), { waitUntil() {} });
     expect(other.status).not.toBe(503);
+  });
+});
+
+describe("storage binding", () => {
+  it("fails closed without D1 and keeps unknown paths a plain 404", async () => {
+    const env = { STORAGE_BACKEND: "d1" };
+    for (const path of ["/health", "/api/devices", "/api/unknown", "/c/tok_storage0001"]) {
+      const response = await worker.fetch(new Request(`https://snare.sh${path}`, { method: "POST" }), env, { waitUntil() {} });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ code: "storage_unavailable" });
+    }
+    const other = await worker.fetch(new Request("https://snare.sh/robots.txt"), {}, { waitUntil() {} });
+    expect(other.status).toBe(404);
+    expect(await other.text()).toBe("not found");
   });
 });
 
@@ -54,7 +88,7 @@ describe("health", () => {
 
     const response = await worker.fetch(
       new Request("https://snare.sh/health"),
-      { CF_VERSION_METADATA: version },
+      d1Env({ CF_VERSION_METADATA: version }),
       { waitUntil() {} },
     );
 
@@ -64,20 +98,22 @@ describe("health", () => {
       status: "ok",
       environment: "production",
       version,
+      storage: "d1",
+      delivery: "outbox",
     });
   });
 
   it("identifies the staging environment", async () => {
     const response = await worker.fetch(
       new Request("https://staging.snare.sh/health"),
-      {
+      d1Env({
         CF_VERSION_METADATA: {
           id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
           tag: "staging",
           timestamp: "2026-07-27T00:00:00.000Z",
         },
         SNARE_ENVIRONMENT: "staging",
-      },
+      }),
       { waitUntil() {} },
     );
 
@@ -351,33 +387,25 @@ describe("outbound failure and formatting boundaries", () => {
   });
 });
 
-// ─── resolveWebhooks ─────────────────────────────────────────────────────────
-
 describe("validateAuth", () => {
   it("rejects unknown devices instead of auto-registering them", async () => {
     const req = new Request("https://snare.sh/api/register", {
       headers: { authorization: "Bearer supersecret-supersecret-supersecret!!" },
     });
-    const env = { SNARE_KV: { get: async () => null } };
+    const env = d1Env();
 
     const result = await validateAuth(req, env, "dev-missing");
     expect(result.ok).toBe(false);
     expect(result.error).toBe("unknown device_id");
+    expect(env.SNARE_DB.count("devices")).toBe(0);
   });
 
   it("accepts an existing device with the correct secret", async () => {
-    const encoder = new TextEncoder();
-    const hashBuf = await crypto.subtle.digest("SHA-256", encoder.encode("supersecret-supersecret-supersecret!!"));
-    const secretHash = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
-
     const req = new Request("https://snare.sh/api/register", {
       headers: { authorization: "Bearer supersecret-supersecret-supersecret!!" },
     });
-    const env = {
-      SNARE_KV: {
-        get: async (key) => key === "device:dev-known" ? JSON.stringify({ secret_hash: secretHash }) : null,
-      },
-    };
+    const env = d1Env();
+    await storeOf(env).createDevice("dev-known", await sha256("supersecret-supersecret-supersecret!!"));
 
     const result = await validateAuth(req, env, "dev-known");
     expect(result.ok).toBe(true);
@@ -386,51 +414,23 @@ describe("validateAuth", () => {
 });
 
 describe("event ownership after revoke", () => {
+  const ownerSecret = "ownersecret000000000000000000000001";
+  const otherSecret = "othersecret000000000000000000000001";
+  const events = (token, secret, device) => new Request(`https://snare.sh/api/events/${token}`, {
+    headers: { authorization: `Bearer ${secret}`, "x-snare-device-id": device },
+  });
+
   it("still requires the original owner device to read stored events", async () => {
-    const ownerSecret = "ownersecret000000000000000000000001";
-    const ownerDevice = "dev-owner";
-    const otherSecret = "othersecret000000000000000000000001";
-    const otherDevice = "dev-other";
     const token = "token-events-abc123";
+    const env = d1Env();
+    await storeOf(env).createDevice("dev-owner", await sha256(ownerSecret));
+    await storeOf(env).createDevice("dev-other", await sha256(otherSecret));
+    await seedToken(env, token, { device_id: "dev-owner", webhook_url: "use-global" });
+    await worker.fetch(new Request(`https://snare.sh/c/${token}`, { headers: { "cf-connecting-ip": "1.2.3.4" } }), env, { waitUntil() {} });
+    expect(await storeOf(env).revokeToken(token, "dev-owner")).toBe(true);
 
-    const sha256 = async (input) => {
-      const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-      return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
-    };
-
-    const kv = new Map([
-      [`device:${ownerDevice}`, JSON.stringify({ secret_hash: await sha256(ownerSecret) })],
-      [`device:${otherDevice}`, JSON.stringify({ secret_hash: await sha256(otherSecret) })],
-      [`event:${token}:1:a`, JSON.stringify({ token, device_id: ownerDevice, timestamp: "2026-04-27T22:05:00Z", ip: "1.2.3.4" })],
-    ]);
-
-    const env = {
-      SNARE_KV: {
-        get: async (key) => kv.has(key) ? kv.get(key) : null,
-        put: async (key, value) => { kv.set(key, value); },
-        delete: async (key) => { kv.delete(key); },
-        list: async ({ prefix, limit }) => ({
-          keys: [...kv.keys()].filter(k => k.startsWith(prefix)).slice(0, limit).map(name => ({ name })),
-        }),
-      },
-    };
-
-    const wrongReq = new Request(`https://snare.sh/api/events/${token}`, {
-      headers: {
-        authorization: `Bearer ${otherSecret}`,
-        "x-snare-device-id": otherDevice,
-      },
-    });
-    const wrongResp = await worker.fetch(wrongReq, env, { waitUntil() {} });
-    expect(wrongResp.status).toBe(401);
-
-    const ownerReq = new Request(`https://snare.sh/api/events/${token}`, {
-      headers: {
-        authorization: `Bearer ${ownerSecret}`,
-        "x-snare-device-id": ownerDevice,
-      },
-    });
-    const ownerResp = await worker.fetch(ownerReq, env, { waitUntil() {} });
+    expect((await worker.fetch(events(token, otherSecret, "dev-other"), env, { waitUntil() {} })).status).toBe(401);
+    const ownerResp = await worker.fetch(events(token, ownerSecret, "dev-owner"), env, { waitUntil() {} });
     expect(ownerResp.status).toBe(200);
     const body = await ownerResp.json();
     expect(body.events).toHaveLength(1);
@@ -438,35 +438,9 @@ describe("event ownership after revoke", () => {
   });
 
   it("rejects unregistered tokens even with a valid device header", async () => {
-    const secret = "ownersecret000000000000000000000001";
-    const device = "dev-owner";
-
-    const sha256 = async (input) => {
-      const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-      return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("");
-    };
-
-    const kv = new Map([
-      [`device:${device}`, JSON.stringify({ secret_hash: await sha256(secret) })],
-    ]);
-
-    const env = {
-      SNARE_KV: {
-        get: async (key) => kv.has(key) ? kv.get(key) : null,
-        put: async (key, value) => { kv.set(key, value); },
-        list: async ({ prefix, limit }) => ({
-          keys: [...kv.keys()].filter(k => k.startsWith(prefix)).slice(0, limit).map(name => ({ name })),
-        }),
-      },
-    };
-
-    const req = new Request("https://snare.sh/api/events/unregistered-token-001", {
-      headers: {
-        authorization: `Bearer ${secret}`,
-        "x-snare-device-id": device,
-      },
-    });
-    const resp = await worker.fetch(req, env, { waitUntil() {} });
+    const env = d1Env();
+    await storeOf(env).createDevice("dev-owner", await sha256(ownerSecret));
+    const resp = await worker.fetch(events("unregistered-token-001", ownerSecret, "dev-owner"), env, { waitUntil() {} });
     expect(resp.status).toBe(401);
     const body = await resp.json();
     expect(body.error).toBe("token not registered");
@@ -475,21 +449,11 @@ describe("event ownership after revoke", () => {
 
 describe("resolveWebhooks", () => {
   it("returns registered=true for a registered token", async () => {
-    const mockKV = {
-      get: async (key) => {
-        if (key === "webhook:my-token-123") {
-          return JSON.stringify({
-            webhook_url: "https://discord.com/api/webhooks/123/abc",
-            canary_type: "aws",
-            label: "prod-key",
-            device_id: "dev-abc",
-          });
-        }
-        return null;
-      },
-    };
+    const env = d1Env();
+    await seedToken(env, "my-token-123", { webhook_url: "https://discord.com/api/webhooks/123/abc",
+      canary_type: "aws", label: "prod-key", device_id: "dev-abc" });
 
-    const result = await resolveWebhooks("my-token-123", { SNARE_KV: mockKV });
+    const result = await resolveWebhooks("my-token-123", env);
     expect(result.registered).toBe(true);
     expect(result.meta.canaryType).toBe("aws");
     expect(result.meta.label).toBe("prod-key");
@@ -497,30 +461,17 @@ describe("resolveWebhooks", () => {
   });
 
   it("returns registered=false for an unregistered token", async () => {
-    const mockKV = {
-      get: async () => null,
-    };
-
-    const result = await resolveWebhooks("unknown-token-xyz", { SNARE_KV: mockKV });
+    const result = await resolveWebhooks("unknown-token-xyz", d1Env());
     expect(result.registered).toBe(false);
     expect(result.webhooks).toEqual([]);
     expect(result.meta).toEqual({});
   });
 
   it("falls back to global WEBHOOK_URLS when per-token uses 'use-global'", async () => {
-    const mockKV = {
-      get: async () => JSON.stringify({
-        webhook_url: "use-global",
-        canary_type: "github",
-        label: null,
-        device_id: "dev-x",
-      }),
-    };
+    const env = d1Env({ WEBHOOK_URLS: "https://hooks.slack.com/services/a/b/c,https://discord.com/api/webhooks/1/2" });
+    await seedToken(env, "some-token-456", { webhook_url: "use-global", canary_type: "github", device_id: "dev-x" });
 
-    const result = await resolveWebhooks("some-token-456", {
-      SNARE_KV: mockKV,
-      WEBHOOK_URLS: "https://hooks.slack.com/services/a/b/c,https://discord.com/api/webhooks/1/2",
-    });
+    const result = await resolveWebhooks("some-token-456", env);
     expect(result.registered).toBe(true);
     expect(result.webhooks).toEqual([
       "https://hooks.slack.com/services/a/b/c",
@@ -529,36 +480,25 @@ describe("resolveWebhooks", () => {
   });
 
   it("does not fall back to operator webhooks for an invalid legacy per-token URL", async () => {
-    const mockKV = {
-      get: async () => JSON.stringify({
-        webhook_url: "https://hooks.slack.com.attacker.example/services/a/b/c",
-        canary_type: "github",
-        device_id: "dev-x",
-      }),
-    };
-
-    const result = await resolveWebhooks("some-token-456", {
-      SNARE_KV: mockKV,
+    const env = d1Env({
       WEBHOOK_URLS: [
         "https://hooks.slack.com/services/a/b/c",
         "https://attacker.example/?next=discord.com/api/webhooks",
       ].join(","),
     });
+    await seedToken(env, "some-token-456", { webhook_url: "https://hooks.slack.com.attacker.example/services/a/b/c",
+      canary_type: "github", device_id: "dev-x" });
 
+    const result = await resolveWebhooks("some-token-456", env);
     expect(result.registered).toBe(true);
-    expect(result.webhooks).toEqual([]);
-  });
-
-  it("returns empty webhooks when no KV is configured", async () => {
-    const result = await resolveWebhooks("any-token-789", {});
-    expect(result.registered).toBe(false);
     expect(result.webhooks).toEqual([]);
   });
 });
 
 describe("callback registration boundary", () => {
   it("serves only callbacks on hosts outside API_HOSTS", async () => {
-    const env = { API_HOSTS: "snare.sh", SNARE_KV: { get: async () => null, put: async () => {} } };
+    const env = d1Env({ API_HOSTS: "snare.sh" });
+    await seedToken(env, "tok_neutral0001", { device_id: "dev-neutral", webhook_url: "", canary_type: "ssh", label: "" });
     const ctx = { waitUntil() {} };
     for (const path of ["/", "/health", "/api/devices", "/api/events/tok_neutral0001"]) {
       const response = await worker.fetch(new Request(`https://edge.example.net${path}`, { method: "POST" }), env, ctx);
@@ -575,73 +515,39 @@ describe("callback registration boundary", () => {
       expect(callback.headers.get("content-type")).toBe("image/gif");
       expect(new Uint8Array(await callback.arrayBuffer())).toHaveLength(37);
     }
+    expect(env.SNARE_DB.count("events")).toBe(2);
     expect((await worker.fetch(new Request("https://snare.sh/health"), env, ctx)).status).toBe(200);
   });
 
   it("does not create state or deliver webhooks for an unregistered test token", async () => {
-    const writes = [];
-    let pending;
-    const env = {
-      SNARE_KV: {
-        get: async () => null,
-        put: async (...args) => writes.push(args),
-      },
-      WEBHOOK_URLS: "https://hooks.slack.com/services/a/b/c",
-    };
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const env = d1Env({ WEBHOOK_URLS: "https://hooks.slack.com/services/a/b/c" });
+    const before = env.SNARE_DB.changes();
     const request = new Request("https://snare.sh/c/snare-test-unregistered123", {
-      headers: {
-        "cf-connecting-ip": "198.51.100.2",
-        "user-agent": "TestAgent/1.0",
-      },
+      headers: { "cf-connecting-ip": "198.51.100.2", "user-agent": "TestAgent/1.0" },
     });
 
-    const response = await worker.fetch(request, env, {
-      waitUntil(promise) {
-        pending = promise;
-      },
-    });
-    await pending;
+    const response = await worker.fetch(request, env, { waitUntil() {} });
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/gif");
-    expect(writes).toEqual([]);
+    expect(env.SNARE_DB.changes()).toBe(before);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("continues processing a registered test token", async () => {
-    const writes = [];
-    let pending;
     const token = "snare-test-registered123";
-    const env = {
-      SNARE_KV: {
-        get: async (key) => key === `webhook:${token}`
-          ? JSON.stringify({
-              webhook_url: "use-global",
-              canary_type: "test",
-              label: "test",
-              device_id: "dev-test",
-            })
-          : null,
-        put: async (...args) => writes.push(args),
-      },
-    };
+    const env = d1Env();
+    await seedToken(env, token, { webhook_url: "use-global", canary_type: "test", label: "test", device_id: "dev-test" });
 
-    const response = await worker.fetch(
-      new Request(`https://snare.sh/c/${token}`, {
-        headers: {
-          "cf-connecting-ip": "198.51.100.3",
-          "user-agent": "TestAgent/1.0",
-        },
-      }),
-      env,
-      {
-        waitUntil(promise) {
-          pending = promise;
-        },
-      },
-    );
-    await pending;
+    const response = await worker.fetch(new Request(`https://snare.sh/c/${token}`, {
+      headers: { "cf-connecting-ip": "198.51.100.3", "user-agent": "TestAgent/1.0" },
+    }), env, { waitUntil() {} });
 
     expect(response.status).toBe(200);
-    expect(writes.some(([key]) => key.startsWith(`evr:${token}:`))).toBe(true);
+    const events = await storeOf(env).getEvents(token);
+    expect(events).toHaveLength(1);
+    expect(events[0].is_test).toBe(true);
   });
 });
