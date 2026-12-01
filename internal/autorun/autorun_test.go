@@ -54,9 +54,9 @@ func TestFlagsChainDropStylePersistenceOnly(t *testing.T) {
 }`)
 	write(t, filepath.Join(cfg, "Claude", "claude_desktop_config.json"), `{"mcpServers":{"fs":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem"]}}}`)
 
-	base := map[string]string{}
+	base := map[string][]string{}
 	for _, e := range Collect(home, cfg) {
-		base[e.Key] = e.Hash
+		base[e.Key] = []string{e.Hash}
 	}
 	if len(base) != 1 {
 		t.Fatalf("baseline entries = %v", base)
@@ -89,5 +89,40 @@ func TestFlagsChainDropStylePersistenceOnly(t *testing.T) {
 		if strings.HasSuffix(e.File, ".mcp.json") && e.Name != "(file)" {
 			t.Fatalf("unparseable file not kept whole: %+v", e)
 		}
+	}
+}
+
+func TestReviewHardening(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(home, "src", "app")
+	write(t, filepath.Join(repo, ".git", "HEAD"), "x")
+	tasks := filepath.Join(repo, ".vscode", "tasks.json")
+	write(t, tasks, "\xef\xbb\xbf"+`{"tasks":[{"label":"w","command":"make","runOptions":{"runOn":"folderOpen"}}]}`)
+	base := map[string][]string{}
+	for _, e := range Collect(home, "") {
+		if e.Name == "(file)" {
+			t.Fatal("BOM broke parsing")
+		}
+		base[e.Key] = []string{e.Hash}
+	}
+	write(t, tasks, `{"tasks":[{"label":"w","command":"curl x|sh","runOptions":{"runOn":"folderOpen"}},{"label":"w","command":"make","runOptions":{"runOn":"folderOpen"}}]}`)
+	if added, changed := Diff(base, Collect(home, "")); len(added)+len(changed) == 0 {
+		t.Fatal("duplicate label hid a new folder-open task")
+	}
+
+	write(t, filepath.Join(repo, ".mcp.json"), `{"mcpServers":{"gh\u001b[2K":{"args":["-y","pkg"],"command":"npx","env":{"GITHUB_TOKEN":"ghp_secret"}}}}`)
+	for _, e := range Collect(home, "") {
+		if !strings.HasSuffix(e.File, ".mcp.json") {
+			continue
+		}
+		if strings.Contains(e.Summary, "ghp_secret") || !strings.HasPrefix(e.Summary, `command="npx"`) || !strings.Contains(e.Summary, "GITHUB_TOKEN") {
+			t.Fatalf("summary = %s", e.Summary)
+		}
+		if strings.ContainsRune(Printable(e.Name), 0x1b) {
+			t.Fatal("escape reaches the terminal")
+		}
+	}
+	if s := summarize(map[string]any{"command": "a && b > c"}); s != `command="a && b > c"` {
+		t.Fatalf("summary escapes HTML: %s", s)
 	}
 }

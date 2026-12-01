@@ -21,10 +21,10 @@ func TestScanReportsNewAutorunSettingsUntilAccepted(t *testing.T) {
 	}
 
 	out, errOut, code := runSnare(t, home, "scan")
-	if code != 0 || !strings.Contains(out, "1 recorded as the baseline") {
+	if code != 0 || !strings.Contains(out, "1 recorded as trusted") {
 		t.Fatalf("first scan: %d %s %s", code, out, errOut)
 	}
-	baseline, _ := os.ReadFile(filepath.Join(home, "state", "autorun.json"))
+	baseline, _ := os.ReadFile(filepath.Join(home, "state", "scan.json"))
 	if strings.Contains(string(baseline), "vault") {
 		t.Fatal("baseline stores commands; it should hold hashes only")
 	}

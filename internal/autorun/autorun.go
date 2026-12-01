@@ -11,10 +11,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
-	"time"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Entry is one auto-run setting. Key is unique across files.
@@ -31,7 +35,10 @@ type source struct {
 	extract func(map[string]any) map[string]any
 }
 
-var claudeSettingsKeys = []string{"hooks", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper", "statusLine"}
+// Besides hooks: helper commands, env (NODE_OPTIONS can load code at every
+// start), plugins (which carry hooks) and auto-approval of repo MCP servers.
+var claudeSettingsKeys = []string{"hooks", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper", "statusLine",
+	"env", "enabledPlugins", "extraKnownMarketplaces", "enableAllProjectMcpServers", "enabledMcpjsonServers"}
 
 func claudeSettings(doc map[string]any) map[string]any {
 	out := map[string]any{}
@@ -43,6 +50,17 @@ func claudeSettings(doc map[string]any) map[string]any {
 	for _, k := range claudeSettingsKeys[1:] {
 		if v, ok := doc[k]; ok {
 			out[k] = v
+		}
+	}
+	return out
+}
+
+// hooks reads Cursor's hooks.json.
+func hooks(doc map[string]any) map[string]any {
+	out := map[string]any{}
+	if m, ok := doc["hooks"].(map[string]any); ok {
+		for event, v := range m {
+			out["hooks."+event] = v
 		}
 	}
 	return out
@@ -67,7 +85,7 @@ func claudeUser(doc map[string]any) map[string]any {
 		for dir, p := range projects {
 			if p, ok := p.(map[string]any); ok {
 				for k, v := range servers("mcpServers")(p) {
-					out["projects."+dir+"."+k] = v
+					out[fmt.Sprintf("projects[%q].%s", dir, k)] = v
 				}
 			}
 		}
@@ -88,6 +106,10 @@ func folderOpenTasks(doc map[string]any) map[string]any {
 			if label, ok := t["label"].(string); ok && label != "" {
 				name = "tasks." + label
 			}
+			// A duplicate label must not hide the earlier task.
+			if _, taken := out[name]; taken {
+				name = fmt.Sprintf("%s#%d", name, i)
+			}
 			out[name] = t
 		}
 	}
@@ -100,6 +122,7 @@ var (
 		{".claude/settings.local.json", claudeSettings},
 		{".claude.json", claudeUser},
 		{".cursor/mcp.json", servers("mcpServers")},
+		{".cursor/hooks.json", hooks},
 		{".gemini/settings.json", servers("mcpServers")},
 		{".codeium/windsurf/mcp_config.json", servers("mcpServers")},
 	}
@@ -107,13 +130,18 @@ var (
 		{"Claude/claude_desktop_config.json", servers("mcpServers")},
 		{"Code/User/tasks.json", folderOpenTasks},
 		{"Code/User/mcp.json", servers("servers")},
+		{"Code - Insiders/User/tasks.json", folderOpenTasks},
+		{"Code - Insiders/User/mcp.json", servers("servers")},
+		{"VSCodium/User/tasks.json", folderOpenTasks},
 		{"Cursor/User/tasks.json", folderOpenTasks},
+		{"Windsurf/User/tasks.json", folderOpenTasks},
 	}
 	repoSources = []source{
 		{".claude/settings.json", claudeSettings},
 		{".claude/settings.local.json", claudeSettings},
 		{".mcp.json", servers("mcpServers")},
 		{".cursor/mcp.json", servers("mcpServers")},
+		{".cursor/hooks.json", hooks},
 		{".gemini/settings.json", servers("mcpServers")},
 		{".vscode/tasks.json", folderOpenTasks},
 		{".vscode/mcp.json", servers("servers")},
@@ -155,24 +183,28 @@ func Collect(home, configDir string) []Entry {
 	return out
 }
 
-const maxFile = 8 << 20
+// ~/.claude.json grows with project history, so the cap is generous.
+const maxFile = 64 << 20
 
 func read(path string, extract func(map[string]any) map[string]any) []Entry {
-	fi, err := os.Stat(path)
-	if err != nil || !fi.Mode().IsRegular() {
+	f, err := os.Open(path)
+	if err != nil {
 		return nil
 	}
-	if fi.Size() > maxFile {
-		return []Entry{entry(path, "(file)", fmt.Sprintf("too large to parse: %d bytes, modified %s", fi.Size(), fi.ModTime().UTC().Format(time.RFC3339)))}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
 		return nil
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(StripJSONC(data), &doc); err != nil {
-		sum := sha256.Sum256(data)
-		return []Entry{entry(path, "(file)", "does not parse as JSON, sha256 "+hex.EncodeToString(sum[:]))}
+	if len(data) > maxFile || json.Unmarshal(StripJSONC(data), &doc) != nil {
+		h := sha256.New()
+		h.Write(data)
+		_, _ = io.Copy(h, f)
+		return []Entry{entry(path, "(file)", "not parsed (invalid JSON or over 64 MiB), sha256 "+hex.EncodeToString(h.Sum(nil)))}
 	}
 	var out []Entry
 	for name, v := range extract(doc) {
@@ -184,16 +216,72 @@ func read(path string, extract func(map[string]any) map[string]any) []Entry {
 func entry(path, name string, v any) Entry {
 	b, _ := json.Marshal(v) // map keys are sorted, so equal values hash equally
 	sum := sha256.Sum256(b)
-	summary := string(b)
-	if len(summary) > 200 {
-		summary = summary[:197] + "..."
+	return Entry{File: path, Name: name, Key: path + "\x00" + name, Hash: hex.EncodeToString(sum[:]), Summary: summarize(v)}
+}
+
+// summarize shows what runs: command and arguments first, then the rest,
+// with env and header values left out because they often hold tokens.
+func summarize(v any) string {
+	enc := func(x any) string {
+		var buf bytes.Buffer
+		e := json.NewEncoder(&buf)
+		e.SetEscapeHTML(false)
+		_ = e.Encode(x)
+		return strings.TrimSpace(buf.String())
 	}
-	return Entry{File: path, Name: name, Key: path + "\x00" + name, Hash: hex.EncodeToString(sum[:]), Summary: summary}
+	var parts []string
+	if m, ok := v.(map[string]any); ok {
+		rank := func(k string) int {
+			if i := slices.Index([]string{"command", "args", "url", "type"}, k); i >= 0 {
+				return i
+			}
+			return 99
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			ri, rj := rank(keys[i]), rank(keys[j])
+			return ri < rj || ri == rj && keys[i] < keys[j]
+		})
+		for _, k := range keys {
+			val := m[k]
+			if sub, ok := val.(map[string]any); ok && (k == "env" || k == "headers") {
+				names := make([]string, 0, len(sub))
+				for n := range sub {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				val = "values hidden: " + strings.Join(names, ", ")
+			}
+			parts = append(parts, k+"="+enc(val))
+		}
+	} else {
+		parts = append(parts, enc(v))
+	}
+	s := []rune(strings.Join(parts, " "))
+	if len(s) > 300 {
+		s = append(s[:297], []rune("...")...)
+	}
+	return string(s)
+}
+
+// Printable replaces control, format (bidi) and other non-printing runes so
+// file contents and names cannot rewrite the terminal.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // StripJSONC removes // and /* */ comments and trailing commas, as VS Code
 // accepts in tasks.json and mcp.json, leaving string contents untouched.
 func StripJSONC(in []byte) []byte {
+	in = bytes.TrimPrefix(in, []byte("\xef\xbb\xbf"))
 	noComments := scan(in, func(out *bytes.Buffer, in []byte, i int) int {
 		if in[i] != '/' || i+1 >= len(in) {
 			return -1
@@ -250,14 +338,16 @@ func scan(in []byte, skip func(*bytes.Buffer, []byte, int) int) []byte {
 	return out.Bytes()
 }
 
-// Diff returns entries that are new or changed relative to baseline, which
-// maps Key to Hash. Removed entries are not reported.
-func Diff(baseline map[string]string, current []Entry) (added, changed []Entry) {
+// Diff returns entries that are new or whose value was never accepted.
+// baseline maps Key to every accepted Hash, so switching between branches
+// whose settings differ stays quiet once both were accepted. Removed entries
+// are not reported.
+func Diff(baseline map[string][]string, current []Entry) (added, changed []Entry) {
 	for _, e := range current {
 		switch old, ok := baseline[e.Key]; {
 		case !ok:
 			added = append(added, e)
-		case old != e.Hash:
+		case !slices.Contains(old, e.Hash):
 			changed = append(changed, e)
 		}
 	}

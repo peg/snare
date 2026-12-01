@@ -3,23 +3,25 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/peg/snare/internal/autorun"
 	"github.com/peg/snare/internal/state"
 )
 
-const autorunFile = "autorun.json"
+const autorunFile = "scan.json"
 
 type autorunBaseline struct {
-	Version int               `json:"version"`
-	Entries map[string]string `json:"entries"` // file + NUL + setting -> sha256 of its JSON
+	Version int                 `json:"version"`
+	Entries map[string][]string `json:"entries"` // file + NUL + setting -> accepted sha256 of its JSON
 }
 
 // scanAutorun compares agent and editor auto-run settings with the baseline
-// saved by the first scan (or by --accept) and reports whether any are new or
-// changed. Only hashes are stored, never the commands.
+// saved by the first scan (or extended by --accept) and reports whether any
+// are new or changed. Only hashes are stored, never the commands.
 func scanAutorun(accept bool) bool {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -33,39 +35,38 @@ func scanAutorun(accept bool) bool {
 	}
 	if err != nil {
 		fmt.Println("Auto-run settings: not checked until `snare init` creates the state folder.")
-		return false
+		return accept
 	}
 	current := autorun.Collect(home, configDir)
 	path := filepath.Join(dir, autorunFile)
 
-	var base autorunBaseline
-	data, err := os.ReadFile(path)
-	if err == nil {
-		err = json.Unmarshal(data, &base)
+	base, err := loadAutorunBaseline(path)
+	first := os.IsNotExist(err)
+	if err != nil && !first {
+		fmt.Fprintf(os.Stderr, "  ⚠  auto-run baseline unreadable (%v); run `snare scan --accept` to record a new one\n", err)
+		if !accept {
+			return true
+		}
 	}
-	if accept || os.IsNotExist(err) {
-		base = autorunBaseline{Version: 1, Entries: map[string]string{}}
+	if accept || first {
+		if base.Entries == nil {
+			base = autorunBaseline{Version: 1, Entries: map[string][]string{}}
+		}
 		for _, e := range current {
-			base.Entries[e.Key] = e.Hash
+			if !slices.Contains(base.Entries[e.Key], e.Hash) {
+				base.Entries[e.Key] = append(base.Entries[e.Key], e.Hash)
+			}
 		}
 		out, _ := json.MarshalIndent(base, "", "  ")
 		if err := state.WriteFile(path, out); err != nil {
 			fmt.Fprintf(os.Stderr, "  ⚠  saving auto-run baseline: %v\n", err)
 			return true
 		}
-		fmt.Printf("Auto-run settings: %d recorded as the baseline for later scans.\n", len(current))
-		for i, e := range current {
-			if i == 20 {
-				fmt.Printf("  ... and %d more\n", len(current)-i)
-				break
-			}
-			fmt.Printf("  %s: %s\n", e.File, e.Name)
+		fmt.Printf("Auto-run settings: %d recorded as trusted.\n", len(current))
+		if first {
+			printAutorun(current, "")
 		}
 		return false
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "  ⚠  auto-run baseline unreadable (%v); run `snare scan --accept` to record a new one\n", err)
-		return true
 	}
 
 	added, changed := autorun.Diff(base.Entries, current)
@@ -74,16 +75,53 @@ func scanAutorun(accept bool) bool {
 		return false
 	}
 	fmt.Printf("Auto-run settings changed (%d new, %d changed):\n\n", len(added), len(changed))
-	for _, group := range []struct {
-		icon    string
-		entries []autorun.Entry
-	}{{"+", added}, {"~", changed}} {
-		for _, e := range group.entries {
-			fmt.Printf("  %s  %s\n     %s: %s\n\n", group.icon, e.File, e.Name, e.Summary)
-		}
-	}
-	fmt.Println("  Agents and editors run these commands on their own. Malware that persists")
-	fmt.Println("  through developer tools adds them. Check each one; if all are yours, run")
-	fmt.Println("  `snare scan --accept` to record them.")
+	printAutorun(added, "+")
+	printAutorun(changed, "~")
+	fmt.Println("  Agents and editors run these commands on their own, and malware that")
+	fmt.Println("  persists through developer tools commonly adds entries like these. Check")
+	fmt.Println("  each one; if all are yours, run `snare scan --accept` to trust them.")
 	return true
+}
+
+const maxListed = 50
+
+func printAutorun(entries []autorun.Entry, icon string) {
+	for i, e := range entries {
+		if i == maxListed {
+			fmt.Printf("  ... and %d more\n", len(entries)-i)
+			return
+		}
+		if icon == "" {
+			fmt.Printf("  %s: %s\n", autorun.Printable(e.File), autorun.Printable(e.Name))
+			continue
+		}
+		fmt.Printf("  %s  %s\n     %s: %s\n\n", icon, autorun.Printable(e.File), autorun.Printable(e.Name), autorun.Printable(e.Summary))
+	}
+}
+
+func loadAutorunBaseline(path string) (autorunBaseline, error) {
+	var base autorunBaseline
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return base, err
+	}
+	if !fi.Mode().IsRegular() {
+		return base, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return base, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64<<20))
+	if err == nil {
+		err = json.Unmarshal(data, &base)
+	}
+	if err == nil && base.Version != 1 {
+		err = fmt.Errorf("unknown baseline version %d", base.Version)
+	}
+	if err != nil {
+		return autorunBaseline{}, err
+	}
+	return base, nil
 }
