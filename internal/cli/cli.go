@@ -158,7 +158,8 @@ Commands:
   snare arm [flags]            one-command setup: init + plant + test
   snare disarm [flags]         one-command teardown
   snare status                 show active canaries
-  snare scan                   check canary integrity on disk
+  snare scan                   check canary integrity and agent auto-run settings on disk
+                               (--accept records the current auto-run settings)
   snare repair                 safely re-sync token registrations + test health
   snare sync                   alias for snare repair
   snare prove [flags]          guided proof flow for precision and MCP canaries

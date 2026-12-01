@@ -211,7 +211,8 @@ snare arm --select | --all   # pick canaries, or plant all 9 non-deprecated type
 snare plant --type k8s --label prod-cluster  # plant one canary
 snare teardown --token <id>  # remove one canary (--dry-run to preview)
 snare repair                 # re-register canaries when doctor reports drift (alias: sync)
-snare scan                   # check planted files on disk, offline
+snare scan                   # check planted files and agent auto-run settings, offline
+snare scan --accept          # trust the current auto-run settings
 snare test                   # send a test alert only
 snare doctor --test          # health check plus a live callback test
 snare prove --pack mcp|all   # include MCP canaries in the proof
@@ -225,6 +226,8 @@ snare serve                  # run the self-hosted receiver
 snare disarm --purge         # remove canaries and the state folder
 snare uninstall              # remove everything, including the binary
 ```
+
+`snare scan` also watches settings that make AI agents and editors run commands on their own: Claude Code hooks and helper commands, MCP server entries (Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code) and VS Code tasks that run on folder open. It checks your user settings and repositories directly under `~/src`, `~/code`, `~/projects`, `~/dev`, `~/repos`, `~/work`, `~/git` and `~/workspace`. The first scan records a baseline of hashes; later scans list new or changed entries and exit 1 until you run `snare scan --accept`. Malware that persists through developer tools adds exactly these entries. It is a local check and sends no alert.
 
 `snare prove --run` plants nothing new. It runs isolated temporary copies of your canaries on unique callback paths, checks the matching events arrive, and leaves your files unchanged. It proves the snippet fires, not how it interacts with the rest of your configuration or whether your webhook delivered; see [detection contracts](docs/detection-contracts.md#correlation-in-cli-proof-reports).
 

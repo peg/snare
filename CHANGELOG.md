@@ -10,6 +10,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 ## [Unreleased]
 
 ### Added
+- `snare scan` reports new or changed agent and editor auto-run settings (Claude Code hooks, MCP server commands, VS Code folder-open tasks) against a baseline; `snare scan --accept` records the current ones.
 - `snare rotate --path` moves canaries to a new random callback path in place, keeping their tokens.
 
 ### Changed
