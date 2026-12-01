@@ -297,14 +297,25 @@ func TestConcurrentFirstSavesShareOneKey(t *testing.T) {
 	}
 }
 
-func TestRestoreReplacesManifestWithLostKey(t *testing.T) {
-	m, dir := tempManifest(t)
+func restorable(t *testing.T, dir string) manifest.Canary {
 	c := sampleCanary("token-001")
 	c.Path = filepath.Join(dir, ".aws", "credentials")
+	c.Content = "endpoint_url = https://cb.example.com/p/token-001\n"
+	c.ContentHash = manifest.HashContent(c.Content)
+	return c
+}
+
+func TestRestoreReplacesManifestWithLostKey(t *testing.T) {
+	m, dir := tempManifest(t)
+	c := restorable(t, dir)
 	if err := m.Add(c); err != nil {
 		t.Fatal(err)
 	}
-	backup, err := json.Marshal(m)
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := manifest.ParseBackup(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,21 +336,24 @@ func TestRestoreReplacesManifestWithLostKey(t *testing.T) {
 	}
 }
 
-func TestRestoreRejectsBadBackups(t *testing.T) {
-	m, dir := tempManifest(t)
-	if err := m.Add(sampleCanary("token-keep")); err != nil {
-		t.Fatal(err)
-	}
-	for _, data := range []string{
-		`{"version":99,"canaries":[]}`,
-		`{"version":2,"canaries":[{"id":"","path":"/x"}]}`,
-		`{"version":2,"canaries":[{"id":"t","path":"relative/path"}]}`,
+func TestParseBackupRejectsForgedCanaries(t *testing.T) {
+	dir := t.TempDir()
+	good := restorable(t, dir)
+	for name, mutate := range map[string]func(*manifest.Canary){
+		"no id":         func(c *manifest.Canary) { c.ID = "" },
+		"relative path": func(c *manifest.Canary) { c.Path = "relative/path" },
+		"bad mode":      func(c *manifest.Canary) { c.Mode = "rewrite" },
+		"hash mismatch": func(c *manifest.Canary) { c.Content += "x" },
+		"no token":      func(c *manifest.Canary) { c.Content = "x"; c.ContentHash = manifest.HashContent("x") },
 	} {
-		if _, err := manifest.Restore([]byte(data)); err == nil {
-			t.Errorf("Restore(%s) succeeded", data)
+		c := good
+		mutate(&c)
+		data, _ := json.Marshal(manifest.Manifest{Version: 2, Canaries: []manifest.Canary{c}})
+		if _, err := manifest.ParseBackup(data); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "state", "sealed.key")); err != nil {
-		t.Fatalf("key touched by a rejected restore: %v", err)
+	if _, err := manifest.ParseBackup([]byte(`{"version":99,"canaries":[]}`)); err == nil {
+		t.Error("newer version accepted")
 	}
 }

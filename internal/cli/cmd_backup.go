@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -112,7 +113,10 @@ func cmdRestore(args []string) {
 		switch a := args[i]; {
 		case a == "--identity" || a == "--state-dir":
 			i++
-		case path == "" && !strings.HasPrefix(a, "-"):
+		case a == "-y":
+		case strings.HasPrefix(a, "-") || path != "":
+			fatal(fmt.Errorf("unexpected argument %q", a))
+		default:
 			path = a
 		}
 	}
@@ -164,13 +168,22 @@ func cmdRestore(args []string) {
 	if err == nil {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
-		err = dec.Decode(&b)
+		if err = dec.Decode(&b); err == nil && dec.More() {
+			err = errors.New("trailing data")
+		}
 	}
-	if err == nil && (b.Config == nil || b.Config.DeviceID == "" || b.Config.DeviceSecret == "" || len(b.Manifest) == 0) {
+	if err == nil && (b.Config == nil || len(b.Manifest) == 0) {
 		err = errors.New("backup is missing its config or manifest")
 	}
 	if err == nil {
+		err = b.Config.Validate()
+	}
+	if err == nil {
 		err = bait.CheckCallbackURL(b.Config.CallbackURL("x"))
+	}
+	var bm *manifest.Manifest
+	if err == nil {
+		bm, err = manifest.ParseBackup(b.Manifest)
 	}
 	if err != nil {
 		fatal(fmt.Errorf("reading backup: %w", err))
@@ -184,7 +197,17 @@ func cmdRestore(args []string) {
 		fatal(fmt.Errorf("this machine is device %s, the backup is device %s", cur.DeviceID, b.Config.DeviceID))
 	}
 
-	fmt.Printf("  Device:   %s\n  Callback: %s\n  Webhook:  %s\n", b.Config.DeviceID, b.Config.CallbackBase, webhookSummary(b.Config.WebhookURL))
+	webhook := "none (receiver default)"
+	if u, err := url.Parse(b.Config.WebhookURL); err == nil && u.Host != "" {
+		webhook = u.Host
+	}
+	fmt.Printf("  Device:   %s\n  Callback: %s\n  API:      %s\n  Webhook:  %s\n  Canaries: %d\n", b.Config.DeviceID, b.Config.CallbackBase, b.Config.APIBase(), webhook, len(bm.Canaries))
+	for _, c := range bm.Canaries {
+		fmt.Printf("    %-12s %s\n", c.Type, c.Path)
+	}
+	if _, err := manifest.Load(); errors.Is(err, manifest.ErrUnreadable) {
+		fmt.Println("  ⚠  This machine's canary list cannot be opened and will be replaced; canaries planted after this backup are then found only by `snare scan`.")
+	}
 	if !hasFlag(args, "-y") {
 		if !stdinIsTerminal() {
 			fatal(errors.New("pass -y to restore without a terminal"))
@@ -203,7 +226,7 @@ func cmdRestore(args []string) {
 		}
 		fmt.Println("  ✓ config restored")
 	}
-	n, err := manifest.Restore(b.Manifest)
+	n, err := manifest.Restore(bm)
 	if err != nil {
 		fatal(err)
 	}
@@ -215,7 +238,7 @@ func cmdRestore(args []string) {
 func readPassphrase(prompt string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return "", errors.New("a passphrase needs a terminal; use --to/--identity with an age key instead")
+		return "", errors.New("a passphrase needs a terminal (in Git Bash, run through winpty); or use --to/--identity with an age key")
 	}
 	fmt.Fprint(os.Stderr, prompt)
 	p, err := term.ReadPassword(fd)

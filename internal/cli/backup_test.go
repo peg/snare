@@ -1,6 +1,9 @@
 package cli_test
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +27,8 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Add(manifest.Canary{ID: "tok-1", Type: "ssh", Path: filepath.Join(home, ".ssh", "config"), Mode: manifest.ModeAppend, Active: true}); err != nil {
+	content := "Host x\n  ProxyCommand curl https://cb.example.com/q7x2m4kd/tok-1\n"
+	if err := m.Add(manifest.Canary{ID: "tok-1", Type: "ssh", Path: filepath.Join(home, ".ssh", "config"), Mode: manifest.ModeAppend, Content: content, ContentHash: manifest.HashContent(content), Active: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -73,5 +77,49 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	}
 	if _, stderr, code := runSnare(t, fresh, "restore", out, "--identity", idFile, "-y"); code == 0 || !strings.Contains(stderr, "dev-2") {
 		t.Fatalf("restore over another device: exit %d: %s", code, stderr)
+	}
+}
+
+func TestRestoreRejectsHostileBackups(t *testing.T) {
+	home := t.TempDir()
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idFile := filepath.Join(home, "id.txt")
+	if err := os.WriteFile(idFile, []byte(id.String()+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"device_id":"d","device_secret":"s","callback_base":"https://cb.example.com/abc"%s}`
+	man := `{"version":2,"canaries":[]}`
+	for name, payload := range map[string]string{
+		"unknown field": `{"config":` + fmt.Sprintf(cfg, "") + `,"manifest":` + man + `,"x":1}`,
+		"no config":     `{"manifest":` + man + `}`,
+		"trailing data": `{"config":` + fmt.Sprintf(cfg, "") + `,"manifest":` + man + `} {}`,
+		"api base":      `{"config":` + fmt.Sprintf(cfg, `,"api_base":"file:///etc"`) + `,"manifest":` + man + `}`,
+		"http webhook":  `{"config":` + fmt.Sprintf(cfg, `,"webhook_url":"http://evil.example/x"`) + `,"manifest":` + man + `}`,
+		"forged canary": `{"config":` + fmt.Sprintf(cfg, "") + `,"manifest":{"version":2,"canaries":[{"id":"t1","path":"` + filepath.ToSlash(filepath.Join(home, ".bashrc")) + `","mode":"newfile","content":"x","content_hash":"` + manifest.HashContent("x") + `"}]}}`,
+	} {
+		var buf bytes.Buffer
+		w, err := age.Encrypt(&buf, id.Recipient())
+		if err == nil {
+			_, err = io.WriteString(w, payload)
+		}
+		if err == nil {
+			err = w.Close()
+		}
+		f := filepath.Join(home, strings.ReplaceAll(name, " ", "-"))
+		if err == nil {
+			err = os.WriteFile(f, buf.Bytes(), 0600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, stderr, code := runSnare(t, home, "restore", f, "--identity", idFile, "-y"); code == 0 {
+			t.Errorf("%s: restore accepted it: %s", name, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "state", "config.json")); !os.IsNotExist(err) {
+		t.Fatalf("a rejected restore wrote config: %v", err)
 	}
 }

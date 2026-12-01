@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/peg/snare/internal/state"
@@ -234,19 +235,28 @@ func newKey(path string) error {
 	return os.Link(f.Name(), path)
 }
 
-// Restore adds the canaries in data, a manifest from a backup, that are not
-// already recorded, and returns how many it added. A manifest that its key
-// cannot open is replaced, since nothing can read it.
-func Restore(data []byte) (int, error) {
+// ParseBackup decodes a manifest from a backup and checks each canary is one
+// that teardown can only match against bait snare planted.
+func ParseBackup(data []byte) (*Manifest, error) {
 	var b Manifest
 	if err := decode(data, &b); err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, c := range b.Canaries {
-		if c.ID == "" || !filepath.IsAbs(c.Path) {
-			return 0, errors.New("backup holds a canary without an ID or absolute path")
+		switch {
+		case c.ID == "" || (c.Mode != ModeAppend && c.Mode != ModeNewFile) || HashContent(c.Content) != c.ContentHash || !strings.Contains(c.Content, c.ID):
+			return nil, fmt.Errorf("backup canary %q is malformed", c.ID)
+		case !filepath.IsAbs(c.Path):
+			return nil, fmt.Errorf("backup canary path %s is not absolute here; was the backup made on another OS?", c.Path)
 		}
 	}
+	return &b, nil
+}
+
+// Restore adds the canaries in b, from ParseBackup, that are not already
+// recorded, and returns how many it added. A manifest that its key cannot
+// open is replaced, since nothing can read it.
+func Restore(b *Manifest) (int, error) {
 	m, err := Load()
 	if errors.Is(err, ErrUnreadable) {
 		var dir string
@@ -261,6 +271,9 @@ func Restore(data []byte) (int, error) {
 		m = &Manifest{Version: currentVersion}
 	} else if err != nil {
 		return 0, err
+	}
+	if m.DeviceID != "" && b.DeviceID != "" && m.DeviceID != b.DeviceID {
+		return 0, fmt.Errorf("this manifest is device %s, the backup is device %s", m.DeviceID, b.DeviceID)
 	}
 	added := 0
 	for _, c := range b.Canaries {

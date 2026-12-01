@@ -1028,7 +1028,7 @@ func backupPath(t *testing.T, path string) string {
 	return bak
 }
 
-func TestBackupKeptOutsideTargetDir(t *testing.T) {
+func TestCopyKeptInStateDirUntilWritten(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

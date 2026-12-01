@@ -184,8 +184,7 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 	if err != nil {
 		return nil, fmt.Errorf("writing bait: %w", err)
 	}
-	// The copy only guards the write; kept, it would be a plaintext original
-	// whose diff against the live file shows the canary.
+	// Kept, the copy's diff against the live file would show the canary.
 	removeBackup(targetPath)
 
 	return &PlacedFile{

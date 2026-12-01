@@ -211,6 +211,21 @@ func resolveBases(callbackBase string) (string, string, error) {
 	return callbackBase, apiBase, nil
 }
 
+// Validate checks a config from outside this machine, such as a backup.
+func (c *Config) Validate() error {
+	switch {
+	case c.DeviceID == "" || c.DeviceSecret == "":
+		return fmt.Errorf("config has no device ID or secret")
+	case !validBase(c.CallbackBase) || (c.APIBaseURL != "" && !validBase(c.APIBaseURL)):
+		return fmt.Errorf("config has an invalid receiver URL")
+	case c.WebhookURL != "":
+		if u, err := url.Parse(c.WebhookURL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("config webhook is not an https URL")
+		}
+	}
+	return nil
+}
+
 func validBase(u string) bool {
 	p, err := url.Parse(u)
 	return err == nil && (p.Scheme == "https" || p.Scheme == "http") && p.Host != "" && p.User == nil && p.RawQuery == "" && p.Fragment == ""
