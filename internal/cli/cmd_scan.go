@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/peg/snare/internal/bait"
@@ -139,23 +138,26 @@ func ScanForOrphans(m *manifest.Manifest) ([]OrphanResult, error) {
 		filepath.Join(home, ".env.bak"),
 		filepath.Join(home, ".env.local.bak"),
 		filepath.Join(home, ".env.hf.bak"),
-		// Paths used by earlier releases.
+		// Paths used by earlier releases, including retired types.
 		filepath.Join(home, ".env"),
 		filepath.Join(home, ".env.local"),
 		filepath.Join(home, ".env.production"),
 		filepath.Join(home, ".env.hf"),
+		filepath.Join(home, ".terraformrc"),
+		filepath.Join(home, ".cursor", "mcp.json.bak"),
+		filepath.Join(home, ".claude", "mcp.json.bak"),
+		filepath.Join(home, ".vscode", "mcp.json.bak"),
+		filepath.Join(home, ".local", "share", "mcp"),
 	}
 	if runtime.GOOS == "windows" {
 		if appData, err := os.UserConfigDir(); err == nil {
-			scanDirs = append(scanDirs, filepath.Join(appData, "gcloud"), filepath.Join(appData, "pip"), filepath.Join(appData, "terraform.rc"))
+			scanDirs = append(scanDirs, filepath.Join(appData, "gcloud"), filepath.Join(appData, "pip"), filepath.Join(appData, "terraform.rc"), filepath.Join(home, "pip"))
 		}
 	}
 
 	// Every planting spot, so a lost manifest cannot hide a canary type.
-	types := slices.Clone(allCanaryTypes)
-	for bt := range retiredCanaryTypes {
-		types = append(types, bt)
-	}
+	// Retired types have no default paths; their old spots are listed above.
+	types := allCanaryTypes
 	for _, name := range []string{".pypirc", ".pypirc.backup", ".pypirc.legacy"} {
 		scanDirs = append(scanDirs, filepath.Join(home, name))
 	}
@@ -372,11 +374,7 @@ func legacyDotenvWarnings(active []manifest.Canary) []string {
 		switch c.Type {
 		case "openai", "anthropic", "generic", "huggingface":
 			if legacyDotenvNames[filepath.Base(c.Path)] {
-				fix := fmt.Sprintf("move it: snare disarm --type %s && snare plant --type %s", c.Type, c.Type)
-				if c.Type == "generic" {
-					fix = "remove it: snare disarm --type generic"
-				}
-				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; %s", c.Type, c.Path, fix))
+				out = append(out, fmt.Sprintf("%s canary at %s can be loaded by dotenv tools; remove it: snare disarm --type %s", c.Type, c.Path, c.Type))
 			}
 		}
 	}

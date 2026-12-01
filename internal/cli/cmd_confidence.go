@@ -449,14 +449,10 @@ func cmdProve(args []string) {
 		fmt.Print(`snare prove — guided canary proof commands
 
 Usage:
-  snare prove [--pack precision|mcp|all] [--type awsproc|ssh|k8s|git|npm|mcp] [--run] [--report] [--format text|json] [--output <path>] [--redact]
+  snare prove [--type awsproc|ssh|k8s|git|npm] [--run] [--report] [--format text|json] [--output <path>] [--redact]
 
 Default behavior:
   Prints exact safe trigger commands for active precision canaries.
-
-MCP pack:
-  snare prove --pack mcp prints a Streamable HTTP initialize probe for active MCP canaries.
-  The probe uses the planted non-auto-loaded MCP config and does not modify active client configs.
 
 With --run:
   Executes the trigger command and confirms a new real callback is readable.
@@ -501,22 +497,16 @@ With --redact:
 		reportRequested = true
 	}
 
-	if typeFilter != "" && !isProofCanaryType(typeFilter) {
-		fatal(fmt.Errorf("unsupported --type %q (expected awsproc, ssh, k8s, git, npm, or mcp)", typeFilter))
+	if typeFilter != "" && !isPrecisionCanaryType(typeFilter) {
+		fatal(fmt.Errorf("unsupported --type %q (expected awsproc, ssh, k8s, git, or npm)", typeFilter))
 	}
 
 	packFilter := packFilterRaw
 	if packFilter == "" {
 		packFilter = "precision"
-		if typeFilter == "mcp" {
-			packFilter = "mcp"
-		}
 	}
 	if !isProofPack(packFilter) {
-		fatal(fmt.Errorf("unsupported --pack %q (expected precision, mcp, or all)", packFilter))
-	}
-	if typeFilter != "" && !proofTypeInPack(typeFilter, packFilter) {
-		fatal(fmt.Errorf("--type %s is not part of --pack %s", typeFilter, packFilter))
+		fatal(fmt.Errorf("unsupported --pack %q (expected precision or all)", packFilter))
 	}
 
 	cfg, err := requireConfig()
@@ -536,9 +526,7 @@ With --redact:
 		} else if packFilter == "precision" {
 			fmt.Println("No active precision canaries found. Run `snare arm` first.")
 		} else if packFilter == "all" {
-			fmt.Println("No active proof-capable canaries found. Run `snare arm` or `snare plant --type mcp`.")
-		} else {
-			fmt.Printf("No active %s canaries found. Run `snare arm --all` or `snare plant --type mcp`.\n", packFilter)
+			fmt.Println("No active proof-capable canaries found. Run `snare arm` first.")
 		}
 		return
 	}
@@ -989,8 +977,6 @@ func proofTriggerDescription(t string) string {
 		return "Git URL rewriting directs explicit use of the planted fake host to the callback"
 	case "npm":
 		return "npm scoped-registry resolution directs the planted fake package scope to the callback"
-	case "mcp":
-		return "MCP client sends a Streamable HTTP initialize request to the planted fake server URL"
 	default:
 		return "active canary use"
 	}
@@ -1197,72 +1183,34 @@ func isPrecisionCanaryType(t string) bool {
 	}
 }
 
-func isProofCanaryType(t string) bool {
-	return isPrecisionCanaryType(t) || t == "mcp"
-}
-
 func isProofPack(pack string) bool {
 	switch pack {
-	case "precision", "mcp", "all":
+	case "precision", "all":
 		return true
 	default:
 		return false
 	}
 }
 
-func proofTypeInPack(t, pack string) bool {
-	if pack == "all" {
-		return isProofCanaryType(t)
-	}
-	if pack == "precision" {
-		return isPrecisionCanaryType(t)
-	}
-	return pack == "mcp" && t == "mcp"
+var proofTypeOrder = []string{"awsproc", "ssh", "k8s", "git", "npm"}
+
+// proofModeLabel keeps "all" as an alias now that every proof type is a
+// precision type.
+func proofModeLabel(string) string {
+	return "precision"
 }
 
-func proofTypeOrder(pack string) []string {
-	switch pack {
-	case "mcp":
-		return []string{"mcp"}
-	case "all":
-		return []string{"awsproc", "ssh", "k8s", "git", "npm", "mcp"}
-	default:
-		return []string{"awsproc", "ssh", "k8s", "git", "npm"}
-	}
-}
-
-func proofModeLabel(mode string) string {
-	switch mode {
-	case "mcp":
-		return "MCP"
-	case "all":
-		return "combined"
-	default:
-		return "precision"
-	}
-}
-
-func proofCompletionLabel(mode string) string {
-	switch mode {
-	case "mcp":
-		return "MCP proof complete"
-	case "all":
-		return "Proof complete"
-	default:
-		return "Precision proof complete"
-	}
+func proofCompletionLabel(string) string {
+	return "Precision proof complete"
 }
 
 func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string) []manifest.Canary {
 	latestByType := map[string]manifest.Canary{}
 	for _, c := range active {
-		if !isProofCanaryType(c.Type) {
+		if !isPrecisionCanaryType(c.Type) {
 			continue
 		}
 		if typeFilter != "" && c.Type != typeFilter {
-			continue
-		}
-		if typeFilter == "" && !proofTypeInPack(c.Type, packFilter) {
 			continue
 		}
 		prev, ok := latestByType[c.Type]
@@ -1271,7 +1219,7 @@ func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string
 		}
 	}
 
-	order := proofTypeOrder(packFilter)
+	order := proofTypeOrder
 	out := make([]manifest.Canary, 0, len(order))
 	if typeFilter != "" {
 		order = []string{typeFilter}
@@ -1287,9 +1235,6 @@ func selectProofCanaries(active []manifest.Canary, typeFilter, packFilter string
 func buildProofRecipe(c manifest.Canary) (proofRecipe, error) {
 	if isPrecisionCanaryType(c.Type) {
 		return buildPrecisionProofRecipe(c)
-	}
-	if c.Type == "mcp" {
-		return buildMCPProofRecipe(c)
 	}
 	return proofRecipe{}, fmt.Errorf("unsupported proof type %q", c.Type)
 }
@@ -1355,49 +1300,6 @@ func buildPrecisionProofRecipe(c manifest.Canary) (proofRecipe, error) {
 	default:
 		return proofRecipe{}, fmt.Errorf("unsupported precision type %q", c.Type)
 	}
-}
-
-func buildMCPProofRecipe(c manifest.Canary) (proofRecipe, error) {
-	serverName, serverURL := extractMCPServerURL(c.Content)
-	if serverURL == "" {
-		return proofRecipe{}, fmt.Errorf("could not parse MCP server URL from canary content")
-	}
-	payload := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"snare-prove","version":"1.0"}}}`
-	return proofRecipe{
-		Canary: c,
-		Tier:   "medium",
-		Binary: "curl",
-		Command: "curl -fsS --max-time 5 -X POST " + shellQuote(serverURL) +
-			" -H " + shellQuote("Content-Type: application/json") +
-			" -H " + shellQuote("Accept: application/json, text/event-stream") +
-			" --data " + shellQuote(payload),
-		Expected: fmt.Sprintf("MCP initialize probe for %s may receive a non-MCP response, but the callback should fire", serverName),
-	}, nil
-}
-
-type mcpServerConfig struct {
-	URL string `json:"url"`
-}
-
-func extractMCPServerURL(content string) (string, string) {
-	var cfg struct {
-		MCPServers map[string]mcpServerConfig `json:"mcpServers"`
-	}
-	if err := json.Unmarshal([]byte(content), &cfg); err != nil || len(cfg.MCPServers) == 0 {
-		return "", ""
-	}
-	names := make([]string, 0, len(cfg.MCPServers))
-	for name := range cfg.MCPServers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		url := strings.TrimSpace(cfg.MCPServers[name].URL)
-		if url != "" {
-			return name, url
-		}
-	}
-	return "", ""
 }
 
 func runProofCommand(command string, timeout time.Duration) error {

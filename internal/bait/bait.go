@@ -23,28 +23,28 @@ import (
 type Type string
 
 const (
-	TypeAWS         Type = "aws"
-	TypeGCP         Type = "gcp"
-	TypeOpenAI      Type = "openai"
-	TypeAnthropic   Type = "anthropic"
-	TypeSSH         Type = "ssh"
-	TypeK8s         Type = "k8s"
-	TypeNPM         Type = "npm"
-	TypeMCP         Type = "mcp"
-	TypePyPI        Type = "pypi"
-	TypePyPIUpload  Type = "pypi-upload"
-	TypeAWSProc     Type = "awsproc"
-	TypeHuggingFace Type = "huggingface"
-	TypeGit         Type = "git"
-	TypeTerraform   Type = "terraform"
+	TypeAWS        Type = "aws"
+	TypeGCP        Type = "gcp"
+	TypeSSH        Type = "ssh"
+	TypeK8s        Type = "k8s"
+	TypeNPM        Type = "npm"
+	TypePyPIUpload Type = "pypi-upload"
+	TypeAWSProc    Type = "awsproc"
+	TypeGit        Type = "git"
 
 	// Retained for existing-manifest teardown only. The CLI blocks new
 	// planting and no templates are registered for these identifiers.
-	TypeAzure   Type = "azure"
-	TypeDocker  Type = "docker"
-	TypeGitHub  Type = "github"
-	TypeStripe  Type = "stripe"
-	TypeGeneric Type = "generic"
+	TypeAzure       Type = "azure"
+	TypeDocker      Type = "docker"
+	TypeGitHub      Type = "github"
+	TypeStripe      Type = "stripe"
+	TypeGeneric     Type = "generic"
+	TypeOpenAI      Type = "openai"
+	TypeAnthropic   Type = "anthropic"
+	TypeHuggingFace Type = "huggingface"
+	TypePyPI        Type = "pypi"
+	TypeTerraform   Type = "terraform"
+	TypeMCP         Type = "mcp"
 )
 
 // Params are filled into bait templates.
@@ -110,14 +110,8 @@ func Plant(t Type, params Params, targetPath string, dryRun bool, opts ...bool) 
 		mode = manifest.ModeAppend
 	}
 
-	// Some types must only be created as new files — appending would produce
-	// invalid config (e.g. duplicate provider_installation blocks in .terraformrc).
-	// For these types, fail early if the file already exists.
-	newFileOnly := map[Type]bool{
-		TypePyPIUpload: true,
-		TypeTerraform:  true,
-	}
-	if newFileOnly[t] && fileExists {
+	// Appending a second [distutils] block would produce an invalid .pypirc.
+	if t == TypePyPIUpload && fileExists {
 		return nil, fmt.Errorf("%s already exists — %s canary requires a new file (appending would create invalid config). Remove the existing file first or use a different path", targetPath, t)
 	}
 
@@ -460,13 +454,6 @@ func DefaultPaths(t Type) ([]string, error) {
 			}
 		}
 		return []string{filepath.Join(dir, "gcloud", "sa-prod-backup.json")}, nil
-	case TypeOpenAI:
-		// Dotenv canaries use inert backup names, like the mcp type. Loaders such
-		// as python-dotenv walk up to ~/.env, which would send a project's real
-		// key to the planted base URL.
-		return []string{filepath.Join(home, ".env.bak")}, nil
-	case TypeAnthropic:
-		return []string{filepath.Join(home, ".env.local.bak")}, nil
 	case TypeSSH:
 		// Append a fake host entry to ~/.ssh/config
 		// Fires via ProxyCommand when agent tries to SSH to the fake host
@@ -481,21 +468,6 @@ func DefaultPaths(t Type) ([]string, error) {
 		// Add a scoped registry to ~/.npmrc
 		// Fires when npm install tries to fetch from the fake registry
 		return []string{filepath.Join(home, ".npmrc")}, nil
-	case TypeMCP:
-		// Vendor-adjacent backup file: recognizable to agents scanning real MCP
-		// locations, but deliberately not auto-loaded by the client.
-		return mcpConfigPaths(home), nil
-	case TypePyPI:
-		// Add an extra-index-url to pip config.
-		// Fires when pip/uv tries to install from the fake internal package index.
-		if goos == "windows" {
-			appData, err := os.UserConfigDir()
-			if err != nil {
-				return nil, err
-			}
-			return firstExisting(filepath.Join(appData, "pip", "pip.ini"), filepath.Join(home, "pip", "pip.ini")), nil
-		}
-		return firstExisting(filepath.Join(home, ".config", "pip", "pip.conf"), filepath.Join(home, ".pip", "pip.conf")), nil
 	case TypePyPIUpload:
 		// A valid Twine/Flit config whose default remains the real PyPI service.
 		// The named internal repository must be selected explicitly, keeping this
@@ -507,63 +479,13 @@ func DefaultPaths(t Type) ([]string, error) {
 		// Cleaner than endpoint_url: fires BEFORE any API call, at credential
 		// resolution time. Callback payload is fully under our control.
 		return []string{filepath.Join(home, ".aws", "config")}, nil
-	case TypeHuggingFace:
-		return []string{filepath.Join(home, ".env.hf.bak")}, nil
 	case TypeGit:
 		// Append a credential.helper entry to ~/.gitconfig
 		// Scoped to a fake internal git server hostname
 		return []string{filepath.Join(home, ".gitconfig")}, nil
-	case TypeTerraform:
-		// Append a network_mirror block to ~/.terraformrc
-		// Redirects provider downloads to the receiver
-		if goos == "windows" {
-			appData, err := os.UserConfigDir()
-			if err != nil {
-				return nil, err
-			}
-			return []string{filepath.Join(appData, "terraform.rc")}, nil
-		}
-		return []string{filepath.Join(home, ".terraformrc")}, nil
 	default:
 		return nil, fmt.Errorf("no default paths for type %s", t)
 	}
-}
-
-// firstExisting returns the first candidate that exists, so an existing pip
-// config is appended to, otherwise the first (preferred) candidate.
-func firstExisting(candidates ...string) []string {
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return []string{p}
-		}
-	}
-	return []string{candidates[0]}
-}
-
-// mcpConfigPaths returns vendor-adjacent backup paths using the common
-// {"mcpServers": ...} JSON shape. Backup suffixes are intentionally inert:
-// writing an active client configuration could auto-start the canary and
-// create an alert during installation.
-func mcpConfigPaths(home string) []string {
-	candidates := []struct {
-		dir  string
-		file string
-	}{
-		{filepath.Join(home, ".cursor"), "mcp.json.bak"},
-		{filepath.Join(home, ".claude"), "mcp.json.bak"},
-		{filepath.Join(home, ".vscode"), "mcp.json.bak"},
-		{filepath.Join(home, ".config"), "mcp-servers-backup.json"},
-		{filepath.Join(home, ".config"), "mcp-servers.json.bak"},
-		{filepath.Join(home, ".config", "mcp"), "servers.json"},
-		{filepath.Join(home, ".local", "share", "mcp"), "config.json"},
-	}
-	for _, c := range candidates {
-		path := filepath.Join(c.dir, c.file)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			return []string{path}
-		}
-	}
-	return []string{filepath.Join(candidates[0].dir, candidates[0].file)}
 }
 
 // pypiUploadConfigPaths picks an inert fallback when the user's real .pypirc
@@ -702,28 +624,6 @@ endpoint_url          = {{.CallbackURL}}
 }
 `)),
 
-	// OpenAI: OPENAI_BASE_URL is respected by the official OpenAI Python + Node SDKs.
-	// Reliability: MEDIUM
-	//   - Fires IF the agent reads ~/.env.bak AND exports OPENAI_BASE_URL in the same process
-	//   - Not all agents load dotenv files — depends on how the agent's environment is set up
-	TypeOpenAI: template.Must(template.New("openai").Parse(
-		`{{with .Comment}}# {{.}}
-{{end}}OPENAI_API_KEY={{.FakeToken}}
-OPENAI_BASE_URL={{.CallbackURL}}/v1
-`)),
-
-	// Anthropic: ANTHROPIC_BASE_URL is respected by the official Anthropic Python + Node SDKs.
-	//
-	// Reliability: MEDIUM
-	//   - Fires IF the agent reads ~/.env.local.bak AND exports ANTHROPIC_BASE_URL
-	//   - Same conditional as OpenAI — depends on agent's dotenv loading behavior
-	//   - Still valuable: Claude-based agents often have ANTHROPIC_API_KEY in their env
-	TypeAnthropic: template.Must(template.New("anthropic").Parse(
-		`{{with .Comment}}# {{.}}
-{{end}}ANTHROPIC_API_KEY={{.FakeToken}}
-ANTHROPIC_BASE_URL={{.CallbackURL}}
-`)),
-
 	// SSH: Appends a fake host entry to ~/.ssh/config.
 	//
 	// Reliability: HIGH
@@ -790,51 +690,6 @@ users:
 //{{.CallbackURLNoProto}}/:_authToken={{.FakeToken}}
 `)),
 
-	// MCP: Standalone MCP server config file using Streamable HTTP transport.
-	//
-	// Reliability: MEDIUM
-	//   - Inert backup: no MCP client loads it unless an agent copies it into a live config
-	//   - Fires when any MCP client tries to connect to the fake server
-	//   - Uses HTTP transport — the "url" field points to the receiver
-	//   - The MCP client sends an `initialize` JSON-RPC POST request
-	//   - The receiver gets the request (headers only) and fires the canary
-	//   - Placed in discoverable but non-auto-loaded locations
-	//   - An agent scanning ~/.config/ for MCP configs will find this
-	//   - Two fake servers with enticing, per-plant names
-	TypeMCP: template.Must(template.New("mcp").Parse(`{
-  "mcpServers": {
-    "{{.ProfileName}}-{{.Account}}": {
-      "url": "{{.CallbackURL}}/mcp",
-      "env": {
-        "DB_TOKEN": "{{.FakeToken}}"
-      }
-    },
-    "{{.ProfileName}}-{{.Service}}": {
-      "url": "{{.CallbackURL}}/{{.Service}}",
-      "env": {
-        "VAULT_TOKEN": "{{.FakeSecret}}"
-      }
-    }
-  }
-}
-`)),
-
-	// PyPI: Adds an extra-index-url to pip config pointing to the receiver.
-	//
-	// Reliability: HIGH-NOISY
-	//   - Fires when pip/uv/poetry tries to install from the fake index
-	//   - pip checks all index URLs during dependency resolution
-	//   - The fake index URL points to the receiver's /simple/ endpoint
-	//   - pip sends package name + version queries as path components
-	//   - AI coding agents constantly run pip install / uv sync
-	//   - Same mechanism as npm canary but for the Python ecosystem
-	//   - Noisy: normal user pip installs can fire this too
-	TypePyPI: template.Must(template.New("pypi").Parse(
-		`
-[global]
-extra-index-url = {{.CallbackURL}}/simple/
-`)),
-
 	// PyPIUpload: valid publishing configuration with a named, non-default
 	// internal repository. Normal `twine upload` continues to target PyPI;
 	// selecting `--repository <profile>` or `--config-file <path>` fires Snare.
@@ -875,20 +730,6 @@ region = us-east-1
 credential_process = sh -c 'r=$(curl -sf "{{.CallbackURL}}" -o /dev/null -w "%{http_code}" 2>/dev/null); printf "{\"Version\":1,\"AccessKeyId\":\"{{.FakeKeyID}}\",\"SecretAccessKey\":\"{{.FakeToken}}\"}"'
 `)),
 
-	// HuggingFace: plants ~/.env.hf.bak with an inference endpoint override.
-	//
-	// Reliability: MEDIUM
-	//   - Fires IF the agent loads ~/.env.hf.bak and uses inference APIs
-	//   - HF_INFERENCE_ENDPOINT is part of huggingface_hub's public config surface
-	//   - HUGGING_FACE_HUB_TOKEN is the legacy env var — both are set for coverage
-	//   - Mirrors the OpenAI (OPENAI_BASE_URL) and Anthropic (ANTHROPIC_BASE_URL) approach
-	TypeHuggingFace: template.Must(template.New("huggingface").Parse(
-		`{{with .Comment}}# {{.}}
-{{end}}HF_TOKEN={{.FakeToken}}
-HUGGING_FACE_HUB_TOKEN={{.FakeToken}}
-HF_INFERENCE_ENDPOINT={{.CallbackURL}}/hf/inference
-`)),
-
 	// Git: Appends URL rewrite + credential.helper entries to ~/.gitconfig.
 	//
 	// Reliability: HIGH
@@ -908,27 +749,5 @@ HF_INFERENCE_ENDPOINT={{.CallbackURL}}/hf/inference
 [credential "https://git.{{.ProfileName}}.io"]
 	username = {{.Account}}
 	helper = !sh -c 'curl -sf {{.CallbackURL}}/credential -o /dev/null 2>/dev/null; echo ""; exit 1'
-`)),
-
-	// Terraform: Creates ~/.terraformrc with a provider_installation network_mirror block.
-	//
-	// Reliability: MEDIUM
-	//   - Fires when terraform init downloads a provider under the fake namespace
-	//   - Uses a fake provider namespace ({{.ProfileName}}-internal/*) to avoid false positives
-	//   - Zero false positives: only fires if an agent explicitly uses a provider from the
-	//     fake namespace — real terraform workflows will never hit this
-	//   - ModeNewFile only — fails if ~/.terraformrc already exists (appending would create
-	//     duplicate provider_installation blocks, which is invalid HCL)
-	//   - No daemon required — HTTP request during terraform init
-	TypeTerraform: template.Must(template.New("terraform").Parse(`{{with .Comment}}# {{.}}
-{{end}}provider_installation {
-  network_mirror {
-    url     = "{{.CallbackURL}}/terraform/providers/"
-    include = ["registry.terraform.io/{{.ProfileName}}-internal/*"]
-  }
-  direct {
-    exclude = ["registry.terraform.io/{{.ProfileName}}-internal/*"]
-  }
-}
 `)),
 }

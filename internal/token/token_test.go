@@ -147,57 +147,6 @@ func TestNewAWSSecretKey(t *testing.T) {
 	})
 }
 
-func TestNewGitHubToken(t *testing.T) {
-	t.Run("format", func(t *testing.T) {
-		tok, err := NewGitHubToken()
-		if err != nil {
-			t.Fatalf("NewGitHubToken: %v", err)
-		}
-		if !strings.HasPrefix(tok, "ghp_") {
-			t.Errorf("expected prefix 'ghp_', got %q", tok)
-		}
-		if len(tok) != 40 { // ghp_ + 36
-			t.Errorf("expected 40 chars, got %d: %q", len(tok), tok)
-		}
-		if !regexp.MustCompile(`^ghp_[a-zA-Z0-9]{36}$`).MatchString(tok) {
-			t.Errorf("invalid format: %q", tok)
-		}
-	})
-}
-
-func TestNewOpenAIKey(t *testing.T) {
-	t.Run("format", func(t *testing.T) {
-		key, err := NewOpenAIKey()
-		if err != nil {
-			t.Fatalf("NewOpenAIKey: %v", err)
-		}
-		if !strings.HasPrefix(key, "sk-proj-") {
-			t.Errorf("expected prefix 'sk-proj-', got %q", key)
-		}
-		if len(key) != 56 { // sk-proj- (8) + 48
-			t.Errorf("expected 56 chars, got %d: %q", len(key), key)
-		}
-		if !regexp.MustCompile(`^sk-proj-[a-zA-Z0-9]{48}$`).MatchString(key) {
-			t.Errorf("invalid format: %q", key)
-		}
-	})
-}
-
-func TestNewAnthropicKey(t *testing.T) {
-	t.Run("format", func(t *testing.T) {
-		key, err := NewAnthropicKey()
-		if err != nil {
-			t.Fatalf("NewAnthropicKey: %v", err)
-		}
-		if !strings.HasPrefix(key, "sk-ant-api03-") {
-			t.Errorf("expected prefix 'sk-ant-api03-', got %q", key)
-		}
-		if len(key) != 61 { // sk-ant-api03- (13) + 48
-			t.Errorf("expected 61 chars, got %d: %q", len(key), key)
-		}
-	})
-}
-
 func TestNewK8sToken(t *testing.T) {
 	t.Run("format", func(t *testing.T) {
 		tok, err := NewK8sToken()
@@ -326,9 +275,6 @@ func TestNoGiveawayStringsInAnyToken(t *testing.T) {
 	generators := map[string]func() (string, error){
 		"AWSKeyID":  NewAWSKeyID,
 		"AWSSecret": NewAWSSecretKey,
-		"GitHub":    NewGitHubToken,
-		"OpenAI":    NewOpenAIKey,
-		"Anthropic": NewAnthropicKey,
 		"K8s":       NewK8sToken,
 		"NPM":       NewNPMToken,
 		"PyPI":      NewPyPIToken,

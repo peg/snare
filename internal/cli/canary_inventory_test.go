@@ -19,12 +19,6 @@ func TestAllCanaryTypesMatchesImplementedInventory(t *testing.T) {
 		bait.TypeAWS,
 		bait.TypeGCP,
 		bait.TypePyPIUpload,
-		bait.TypePyPI,
-		bait.TypeMCP,
-		bait.TypeTerraform,
-		bait.TypeOpenAI,
-		bait.TypeAnthropic,
-		bait.TypeHuggingFace,
 	}
 
 	if len(allCanaryTypes) != len(want) {
@@ -68,7 +62,7 @@ func TestReliabilityDetailsForPrecisionTypes(t *testing.T) {
 }
 
 func TestRetiredCanariesRemainKnownButUnsupported(t *testing.T) {
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
+	for bt := range retiredCanaryTypes {
 		if !isKnownCanaryType(string(bt)) {
 			t.Errorf("retired type %s must remain recognizable for status and teardown", bt)
 		}
@@ -93,19 +87,11 @@ func TestNormalizeAutoLabel(t *testing.T) {
 	}
 }
 
-func TestReliabilityDemotionsAndNoisyTier(t *testing.T) {
-	if got := reliability(string(bait.TypeAzure)); got != "medium" {
-		t.Fatalf("azure reliability = %s, want medium", got)
-	}
-	if got := reliability(string(bait.TypeDocker)); got != "medium" {
-		t.Fatalf("docker reliability = %s, want medium", got)
-	}
-	if got := reliability(string(bait.TypePyPI)); got != "high-noisy" {
-		t.Fatalf("pypi reliability = %s, want high-noisy", got)
-	}
-	details := reliabilityDetailsFor(string(bait.TypePyPI))
-	if details.marker != "▲" || details.description == "" {
-		t.Fatalf("unexpected pypi reliability details: %+v", details)
+func TestRetiredTypesShowMediumReliability(t *testing.T) {
+	for bt := range retiredCanaryTypes {
+		if got := reliability(string(bt)); got != "medium" {
+			t.Errorf("%s reliability = %s, want medium", bt, got)
+		}
 	}
 }
 
@@ -119,21 +105,8 @@ func TestLegacyDotenvWarnings(t *testing.T) {
 		{Type: "generic", Path: filepath.Join(home, ".env.production")},
 	}
 	got := legacyDotenvWarnings(active)
-	if len(got) != 3 || !strings.Contains(got[0], "snare disarm --type openai && snare plant --type openai") ||
+	if len(got) != 3 || !strings.HasSuffix(got[0], "remove it: snare disarm --type openai") ||
 		!strings.Contains(got[1], "huggingface") || !strings.HasSuffix(got[2], "remove it: snare disarm --type generic") {
 		t.Fatalf("legacyDotenvWarnings = %v", got)
-	}
-}
-
-func TestDeprecatedCanariesStayPlantableButLeaveAll(t *testing.T) {
-	for bt := range deprecatedCanaryTypes {
-		if !isSupportedCanaryType(bt) {
-			t.Errorf("deprecated type %s must remain plantable when named", bt)
-		}
-		for _, all := range defaultAllCanaryTypes() {
-			if all == bt {
-				t.Errorf("deprecated type %s must not be planted by --all", bt)
-			}
-		}
 	}
 }

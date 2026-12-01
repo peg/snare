@@ -22,19 +22,14 @@ Proof levels:
 | `aws` | No | Real client | AWS CLI uses a named profile whose supported shared-config `endpoint_url` is the callback. |
 | `gcp` | No | Real client | google-auth explicitly loads the planted service-account JSON and refreshes through `token_uri`. |
 | `pypi-upload` | No | Template only | A publisher explicitly selects the named internal repository from the planted `.pypirc`. |
-| `pypi` (deprecated) | No | Template only | pip queries the configured extra index during normal dependency resolution; intentionally noisy. |
-| `mcp` | No | Manual probe | An MCP client explicitly loads the inert vendor-adjacent backup and initializes a fake HTTP server. |
-| `openai` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.bak` backup and honors `OPENAI_BASE_URL`. |
-| `anthropic` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.local.bak` backup and honors `ANTHROPIC_BASE_URL`. |
-| `huggingface` (deprecated) | No | Template only | A process explicitly loads the inert `~/.env.hf.bak` backup and honors `HF_INFERENCE_ENDPOINT`. |
-| `terraform` (deprecated) | No | Template only | Terraform resolves a provider under the planted fake namespace. |
 
 The CI canary lab runs in strict mode: missing AWS CLI, OpenSSH, kubectl, Git,
 npm, or google-auth dependencies fail the job instead of silently skipping the
 corresponding real-client proof.
 
-Deprecated types still plant when named with `--type` or `--select`, print a
-warning, and are excluded from `--all`.
+Retired types (`azure`, `docker`, `github`, `stripe`, `generic`, `openai`,
+`anthropic`, `huggingface`, `pypi`, `terraform`, `mcp`) can no longer be
+planted. Existing instances keep alerting and can be removed with `snare disarm`.
 
 ## Correlation in CLI proof reports
 

@@ -10,8 +10,7 @@ import (
 	"github.com/peg/snare/internal/manifest"
 )
 
-// allCanaryTypes is every plantable canary type. `--all` plants these minus
-// deprecatedCanaryTypes.
+// allCanaryTypes is every plantable canary type, all planted by `--all`.
 //
 // Keep this in sync with allSelectEntries in cmd_arming.go and the implemented
 // bait.Type constants. Ordering matches the website/docs tier order.
@@ -24,40 +23,6 @@ var allCanaryTypes = []bait.Type{
 	bait.TypeAWS,
 	bait.TypeGCP,
 	bait.TypePyPIUpload,
-	bait.TypePyPI,
-	bait.TypeMCP,
-	bait.TypeTerraform,
-	bait.TypeOpenAI,
-	bait.TypeAnthropic,
-	bait.TypeHuggingFace,
-}
-
-// deprecatedCanaryTypes still plant when named explicitly, but are left out of
-// `--all` and print a warning: each is either conditional on unusual client
-// behavior or noisy during normal work.
-var deprecatedCanaryTypes = map[bait.Type]bool{
-	bait.TypeOpenAI:      true,
-	bait.TypeAnthropic:   true,
-	bait.TypeHuggingFace: true,
-	bait.TypePyPI:        true,
-	bait.TypeTerraform:   true,
-}
-
-// defaultAllCanaryTypes is the set planted by `--all`.
-func defaultAllCanaryTypes() []bait.Type {
-	var out []bait.Type
-	for _, bt := range allCanaryTypes {
-		if !deprecatedCanaryTypes[bt] {
-			out = append(out, bt)
-		}
-	}
-	return out
-}
-
-func warnIfDeprecated(bt bait.Type) {
-	if deprecatedCanaryTypes[bt] {
-		fmt.Fprintf(os.Stderr, "warning: canary type %q is deprecated and will be removed in a future release (still planted)\n", bt)
-	}
 }
 
 // retiredCanaryTypes remain recognizable so existing manifests can be
@@ -65,11 +30,17 @@ func warnIfDeprecated(bt bait.Type) {
 // a client behavior that is not part of the client's supported configuration
 // contract, so continuing to advertise it would create false confidence.
 var retiredCanaryTypes = map[bait.Type]string{
-	bait.TypeAzure:   "the planted JSON file is not consumed by Azure CLI or the default Azure SDK credential chain",
-	bait.TypeDocker:  "Docker registry configuration cannot preserve a token-specific callback path without dedicated DNS",
-	bait.TypeGitHub:  "GitHub CLI does not support the planted api_endpoint override",
-	bait.TypeStripe:  "Stripe CLI does not provide a supported per-profile API endpoint override",
-	bait.TypeGeneric: "no common client reads the planted API_BASE_URL",
+	bait.TypeAzure:       "the planted JSON file is not consumed by Azure CLI or the default Azure SDK credential chain",
+	bait.TypeDocker:      "Docker registry configuration cannot preserve a token-specific callback path without dedicated DNS",
+	bait.TypeGitHub:      "GitHub CLI does not support the planted api_endpoint override",
+	bait.TypeStripe:      "Stripe CLI does not provide a supported per-profile API endpoint override",
+	bait.TypeGeneric:     "no common client reads the planted API_BASE_URL",
+	bait.TypeOpenAI:      "fires only if something loads the inert dotenv backup and honors its base URL",
+	bait.TypeAnthropic:   "fires only if something loads the inert dotenv backup and honors its base URL",
+	bait.TypeHuggingFace: "fires only if something loads the inert dotenv backup and honors its endpoint",
+	bait.TypePyPI:        "the extra index fires on the owner's own pip installs",
+	bait.TypeTerraform:   "fires only for a made-up provider namespace",
+	bait.TypeMCP:         "no MCP client loads the inert backup config",
 }
 
 // cmdPlant deploys canary credentials to this machine.
@@ -99,7 +70,7 @@ func cmdPlant(args []string) {
 	}
 
 	if plantAll {
-		for _, bt := range defaultAllCanaryTypes() {
+		for _, bt := range allCanaryTypes {
 			plantOne(bt, label, cfg, m, dryRun)
 		}
 		return
@@ -120,7 +91,6 @@ func plantOne(bt bait.Type, label string, cfg *config.Config, m *manifest.Manife
 	if !isSupportedCanaryType(bt) {
 		fatal(fmt.Errorf("unknown canary type %q", bt))
 	}
-	warnIfDeprecated(bt)
 
 	params, err := buildParams(bt, label, cfg)
 	if err != nil {

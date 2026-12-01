@@ -612,8 +612,7 @@ func TestDefaultPrecisionMode(t *testing.T) {
 	// Types present in --all but not in default
 	allTypes := []bait.Type{
 		bait.TypeAWS, bait.TypeAWSProc, bait.TypeGCP,
-		bait.TypeSSH, bait.TypeK8s, bait.TypePyPI,
-		bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeNPM, bait.TypeMCP,
+		bait.TypeSSH, bait.TypeK8s, bait.TypePyPIUpload, bait.TypeNPM,
 	}
 
 	// Default (precision) set excludes non-high-signal types
@@ -640,7 +639,7 @@ func TestDefaultPrecisionMode(t *testing.T) {
 	}
 
 	// Verify lower-signal types are excluded by default
-	for _, bt := range []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypeOpenAI, bait.TypeMCP} {
+	for _, bt := range []bait.Type{bait.TypeAWS, bait.TypeGCP, bait.TypePyPIUpload} {
 		if wantTypes[bt] {
 			t.Errorf("default precision mode: expected %s to be excluded", bt)
 		}
@@ -694,7 +693,7 @@ func TestDefaultArmOutput(t *testing.T) {
 }
 
 // TestAllFlagOutput verifies that `snare arm --all --dry-run` plants every
-// non-deprecated canary type and mentions "Full mode".
+// canary type and mentions "Full mode".
 func TestAllFlagOutput(t *testing.T) {
 	home := t.TempDir()
 
@@ -725,7 +724,7 @@ func TestAllFlagOutput(t *testing.T) {
 		t.Error("expected --all output to mention full mode or all canary types")
 	}
 
-	// --all plants every supported canary type except deprecated ones.
+	// --all plants every supported canary type.
 	wantTypes := []bait.Type{
 		bait.TypeAWSProc,
 		bait.TypeSSH,
@@ -735,7 +734,6 @@ func TestAllFlagOutput(t *testing.T) {
 		bait.TypeAWS,
 		bait.TypeGCP,
 		bait.TypePyPIUpload,
-		bait.TypeMCP,
 	}
 	for _, bt := range wantTypes {
 		needle := fmt.Sprintf("%s →", bt)
@@ -743,41 +741,10 @@ func TestAllFlagOutput(t *testing.T) {
 			t.Errorf("arm --all --dry-run missing %s; output:\n%s", bt, stdout)
 		}
 	}
-	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform} {
+	for _, bt := range []bait.Type{bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform, bait.TypeMCP} {
 		if strings.Contains(stdout, fmt.Sprintf(" %s →", bt)) {
-			t.Errorf("arm --all --dry-run planted deprecated %s; output:\n%s", bt, stdout)
+			t.Errorf("arm --all --dry-run planted retired %s; output:\n%s", bt, stdout)
 		}
-	}
-}
-
-func TestDeprecatedCanaryWarnsButPlants(t *testing.T) {
-	home := t.TempDir()
-	snareDir := filepath.Join(home, "state")
-	if err := os.MkdirAll(snareDir, 0700); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	cfg := map[string]string{
-		"device_id":     "dev-deprecated-test",
-		"device_secret": "deadbeefdeadbeefdeadbeefdeadbeef",
-		"callback_base": "https://snare.sh/c",
-	}
-	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(filepath.Join(snareDir, "config.json"), data, 0600); err != nil {
-		t.Fatalf("WriteFile config: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(snareDir, "manifest.json"), []byte(`{"canaries":[]}`), 0600); err != nil {
-		t.Fatalf("WriteFile manifest: %v", err)
-	}
-
-	stdout, stderr, exitCode := runSnare(t, home, "plant", "--type", string(bait.TypeTerraform), "--dry-run")
-	if exitCode != 0 {
-		t.Fatalf("plant --type terraform failed (%d): %s", exitCode, stderr)
-	}
-	if !strings.Contains(stderr, "deprecated") {
-		t.Errorf("expected deprecation warning on stderr, got: %s", stderr)
-	}
-	if !strings.Contains(stdout, "would plant terraform") {
-		t.Errorf("expected terraform dry-run plant, got: %s", stdout)
 	}
 }
 
@@ -800,7 +767,8 @@ func TestRetiredCanaryCannotBePlanted(t *testing.T) {
 		t.Fatalf("WriteFile manifest: %v", err)
 	}
 
-	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric} {
+	for _, bt := range []bait.Type{bait.TypeAzure, bait.TypeDocker, bait.TypeGitHub, bait.TypeStripe, bait.TypeGeneric,
+		bait.TypeOpenAI, bait.TypeAnthropic, bait.TypeHuggingFace, bait.TypePyPI, bait.TypeTerraform, bait.TypeMCP} {
 		_, stderr, exitCode := runSnare(t, home, "plant", "--type", string(bt), "--dry-run")
 		if exitCode == 0 {
 			t.Errorf("plant --type %s unexpectedly succeeded", bt)

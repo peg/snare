@@ -593,7 +593,10 @@ func TestScanForOrphansCoversEveryPlantingSpot(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("SNARE_HOME", filepath.Join(home, ".config", "termprefs"))
 	url := "https://edge.example.net/c/0123456789abcdef0123456789abcdef"
-	files := []string{".gitconfig", ".pypirc", ".terraformrc"}
+	files := []string{".gitconfig", ".pypirc", ".terraformrc", filepath.Join(".cursor", "mcp.json.bak")}
+	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(home, f), []byte("x = "+url+"\n"), 0600); err != nil {
 			t.Fatal(err)

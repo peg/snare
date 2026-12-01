@@ -16,20 +16,14 @@ const (
 )
 
 var detectionProof = map[bait.Type]proofLevel{
-	bait.TypeAWSProc:     proofRealClient,
-	bait.TypeSSH:         proofRealClient,
-	bait.TypeK8s:         proofRealClient,
-	bait.TypeGit:         proofRealClient,
-	bait.TypeNPM:         proofRealClient,
-	bait.TypeAWS:         proofRealClient,
-	bait.TypeGCP:         proofRealClient,
-	bait.TypePyPIUpload:  proofTemplate,
-	bait.TypePyPI:        proofTemplate,
-	bait.TypeOpenAI:      proofTemplate,
-	bait.TypeAnthropic:   proofTemplate,
-	bait.TypeMCP:         proofManualProbe,
-	bait.TypeHuggingFace: proofTemplate,
-	bait.TypeTerraform:   proofTemplate,
+	bait.TypeAWSProc:    proofRealClient,
+	bait.TypeSSH:        proofRealClient,
+	bait.TypeK8s:        proofRealClient,
+	bait.TypeGit:        proofRealClient,
+	bait.TypeNPM:        proofRealClient,
+	bait.TypeAWS:        proofRealClient,
+	bait.TypeGCP:        proofRealClient,
+	bait.TypePyPIUpload: proofTemplate,
 }
 
 func proofLevelFor(t bait.Type) proofLevel {
