@@ -11,8 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [0.8.1] - 2026-12-02
 
-### Fixed
-- v0.8.0 was tagged but never published; v0.8.1 is the first release with its changes.
+v0.8.0 was tagged but never published; v0.8.1 is the first release with its changes.
 
 ### Security
 - Worker dev dependency `ws` pinned to 8.23.1 (GHSA-37g9-w4hg-h9qr). Not part of the CLI or the deployed Worker.
