@@ -241,6 +241,7 @@ func (f *fakeSnareAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 		reg, ok = fakeTokenReg{DeviceID: owner}, true
 	}
 	registered := !f.isExpired(tokenID)
+	destination := !f.noDest
 	f.mu.Unlock()
 
 	if !ok {
@@ -252,19 +253,21 @@ func (f *fakeSnareAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(events) == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "registered": registered, "destination": !f.noDest, "events": []fakeEvent{}})
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "registered": registered, "destination": destination, "events": []fakeEvent{}})
 		return
 	}
 	// Real receivers return a capped, newest-first list.
 	if len(events) > 20 {
 		events = events[:20]
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"token": tokenID, "registered": registered, "destination": !f.noDest, "events": events})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"token": tokenID, "registered": registered, "destination": destination, "events": events})
 }
 
 func TestArmAndDoctorFailWhenNobodyIsAlerted(t *testing.T) {
 	api := newFakeSnareAPI(t)
+	api.mu.Lock()
 	api.noDest = true
+	api.mu.Unlock()
 	home := t.TempDir()
 	t.Setenv("SNARE_CALLBACK_BASE", api.URL()+"/c")
 	for _, args := range [][]string{{"arm"}, {"doctor"}, {"doctor", "--test"}} {
