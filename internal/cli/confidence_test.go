@@ -39,6 +39,7 @@ type fakeSnareAPI struct {
 	tokens  map[string]fakeTokenReg
 	events  map[string][]fakeEvent
 	expired map[string]string // token -> former owner, like a lapsed Worker TTL
+	noDest  bool              // like snare serve with no webhook on either side
 	nextDev int
 	nextEvt int
 	server  *httptest.Server
@@ -251,14 +252,27 @@ func (f *fakeSnareAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(events) == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "registered": registered, "events": []fakeEvent{}})
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "registered": registered, "destination": !f.noDest, "events": []fakeEvent{}})
 		return
 	}
 	// Real receivers return a capped, newest-first list.
 	if len(events) > 20 {
 		events = events[:20]
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"token": tokenID, "registered": registered, "events": events})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"token": tokenID, "registered": registered, "destination": !f.noDest, "events": events})
+}
+
+func TestArmAndDoctorFailWhenNobodyIsAlerted(t *testing.T) {
+	api := newFakeSnareAPI(t)
+	api.noDest = true
+	home := t.TempDir()
+	t.Setenv("SNARE_CALLBACK_BASE", api.URL()+"/c")
+	for _, args := range [][]string{{"arm"}, {"doctor"}, {"doctor", "--test"}} {
+		stdout, stderr, exitCode := runSnare(t, home, args...)
+		if exitCode == 0 || !strings.Contains(stdout+stderr, "no webhook is set here or on the receiver") {
+			t.Fatalf("%v: exit %d\nstdout:\n%s\nstderr:\n%s", args, exitCode, stdout, stderr)
+		}
+	}
 }
 
 func (f *fakeSnareAPI) isExpired(tokenID string) bool {
@@ -829,7 +843,7 @@ Host proof-bastion
 	}
 	for _, want := range []string{
 		"AWS_CONFIG_FILE=" + shellQuoteForTest(awsPath),
-		"aws sts get-caller-identity --profile",
+		"AWS_PAGER= aws sts get-caller-identity --profile",
 		"ssh -F " + shellQuoteForTest(sshPath),
 		"kubectl --kubeconfig",
 		"GIT_CONFIG_GLOBAL=" + shellQuoteForTest(gitPath),

@@ -528,9 +528,8 @@ Naming tip:
 		}
 	}
 
-	// Step 3: Fire a test callback and confirm the receiver recorded it.
-	// The receiver cannot report whether the webhook itself accepted the
-	// alert, so the message says only what was observed.
+	// Step 3: Fire a test callback and confirm the receiver recorded it and
+	// has somewhere to send it. Whether the webhook accepted it is not checked.
 	if planted > 0 || webhookChanged || cfg.TestPending {
 		fmt.Println()
 		before := failed
@@ -544,6 +543,9 @@ Naming tip:
 			failed++
 		case live.ObserveErr != nil:
 			fmt.Fprintf(os.Stderr, "  ⚠  test callback sent but not recorded: %v\n", live.ObserveErr)
+			failed++
+		case live.NoAlert:
+			fmt.Fprintf(os.Stderr, "  ⚠  test callback recorded, but no alert was sent: %s\n", noDestinationFix)
 			failed++
 		default:
 			fmt.Println("  ✓ test callback recorded — check your alert channel for the test alert")

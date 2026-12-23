@@ -23,6 +23,8 @@ type apiEvent struct {
 	IP        string `json:"ip"`
 	UserAgent string `json:"userAgent"`
 	Path      string `json:"path"`
+
+	NoDestination bool `json:"-"`
 }
 
 type tokenProbeResult struct {
@@ -32,6 +34,7 @@ type tokenProbeResult struct {
 	Unregistered  bool
 	AuthFailed    bool
 	Unavailable   bool
+	NoDestination bool
 	APIError      string
 	Err           error
 	Events        []apiEvent
@@ -43,6 +46,7 @@ type probeSummary struct {
 	Unregistered int
 	AuthFailed   int
 	Unavailable  int
+	Undelivered  int
 }
 
 type webhookTestResult struct {
@@ -50,6 +54,7 @@ type webhookTestResult struct {
 	FireErr     error
 	ObserveErr  error
 	ObservedAt  string
+	NoAlert     bool
 }
 
 type proofRecipe struct {
@@ -138,7 +143,7 @@ Flags:
 	}
 
 	if cfg.WebhookURL == "" {
-		check("Webhook config", "warn", "no local webhook (using global fallback)")
+		check("Webhook config", "warn", webhookSummary(""))
 	} else {
 		check("Webhook config", "ok", webhookSummary(cfg.WebhookURL))
 	}
@@ -215,6 +220,10 @@ Flags:
 			check("Token ownership", "warn", fmt.Sprintf("%d/%d token(s) unavailable from events API", sum.Unavailable, sum.Total))
 		}
 
+		if sum.Undelivered > 0 {
+			check("Alert destination", "fail", fmt.Sprintf("%d/%d token(s) alert nobody: %s", sum.Undelivered, sum.Total, noDestinationFix))
+		}
+
 		switch {
 		case sum.AuthFailed > 0:
 			check("Events API", "fail", "device auth failed")
@@ -253,6 +262,8 @@ Flags:
 			check("Live callback test", "fail", fmt.Sprintf("callback trigger failed: %v", live.FireErr))
 		case live.ObserveErr != nil:
 			check("Live callback test", "fail", fmt.Sprintf("callback fired but event not readable: %v", live.ObserveErr))
+		case live.NoAlert:
+			check("Live callback test", "fail", "callback recorded, but no alert was sent: "+noDestinationFix)
 		default:
 			check("Live callback test", "ok", fmt.Sprintf("callback recorded at %s; confirm the test alert reached your channel", live.ObservedAt))
 		}
@@ -421,6 +432,8 @@ func probeTokenProofEvents(cfg *config.Config, tokenID, proofID string) tokenPro
 	var payload struct {
 		Events     []apiEvent `json:"events"`
 		Registered *bool      `json:"registered"` // absent on older receivers
+		// Sent by snare serve; the hosted receiver refuses such a registration.
+		Destination *bool `json:"destination"`
 	}
 	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound) &&
 		json.Unmarshal(body, &payload) == nil && payload.Events != nil {
@@ -430,6 +443,7 @@ func probeTokenProofEvents(cfg *config.Config, tokenID, proofID string) tokenPro
 		// Old events stay readable after a registration lapses, but new
 		// callbacks are dropped. Report that instead of "owned".
 		result.Unregistered = payload.Registered != nil && !*payload.Registered
+		result.NoDestination = payload.Destination != nil && !*payload.Destination
 		return result
 	}
 
@@ -467,6 +481,9 @@ func probeTokenProofEvents(cfg *config.Config, tokenID, proofID string) tokenPro
 func summarizeProbes(probes []tokenProbeResult) probeSummary {
 	sum := probeSummary{Total: len(probes)}
 	for _, p := range probes {
+		if p.NoDestination {
+			sum.Undelivered++
+		}
 		switch {
 		case p.Unregistered:
 			sum.Unregistered++
@@ -504,6 +521,7 @@ func runWebhookTest(cfg *config.Config) webhookTestResult {
 		return res
 	}
 	res.ObservedAt = observed.Timestamp
+	res.NoAlert = observed.NoDestination
 	return res
 }
 
@@ -625,7 +643,7 @@ func buildPrecisionProofRecipe(c manifest.Canary) (proofRecipe, error) {
 			Canary:   c,
 			Tier:     "precision",
 			Binary:   "aws",
-			Command:  "AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=" + shellQuote(c.Path) + " AWS_SHARED_CREDENTIALS_FILE=/dev/null aws sts get-caller-identity --profile " + shellQuote(profile) + " --no-cli-pager",
+			Command:  "AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE=" + shellQuote(c.Path) + " AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_PAGER= aws sts get-caller-identity --profile " + shellQuote(profile),
 			Expected: "AWS CLI may fail auth, but callback should fire immediately during credential resolution",
 		}, nil
 	case "ssh":
