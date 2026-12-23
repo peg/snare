@@ -1258,3 +1258,45 @@ func TestAlertPayloadsKeepHostileUserAgentInert(t *testing.T) {
 		t.Fatalf("slack AS name: %s", slack)
 	}
 }
+
+func TestEventsReportMissingDestination(t *testing.T) {
+	const secret = "secret0000000000000000000000001"
+	for _, tt := range []struct {
+		name, webhook, fallback string
+		want                    bool
+	}{
+		{"none", "use-global", "", false},
+		{"receiver default", "use-global", "https://hooks.example.com/a", true},
+		{"own webhook", "https://hooks.example.com/b", "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testServer(t)
+			s.cfg.WebhookURL = tt.fallback
+			if err := s.db.createDevice("dev-dest", secret); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.upsertToken(tokenReg{TokenID: "dest-token-abc123", DeviceID: "dev-dest", WebhookURL: tt.webhook, RegisteredAt: "2026-12-01T00:00:00Z"}); err != nil {
+				t.Fatal(err)
+			}
+			check := func(status int) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, "/api/events/dest-token-abc123", nil)
+				req.Header.Set("Authorization", "Bearer "+secret)
+				req.Header.Set("X-Snare-Device-Id", "dev-dest")
+				rr := httptest.NewRecorder()
+				s.handleEvents(rr, req)
+				var got struct {
+					Destination *bool `json:"destination"`
+				}
+				if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || rr.Code != status || got.Destination == nil || *got.Destination != tt.want {
+					t.Fatalf("status %d, body %s; want %d with destination %v", rr.Code, rr.Body, status, tt.want)
+				}
+			}
+			check(http.StatusNotFound)
+			if err := s.db.insertEvent(event{TokenID: "dest-token-abc123", DeviceID: "dev-dest", Timestamp: "2026-12-01T00:00:00Z", CreatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+				t.Fatal(err)
+			}
+			check(http.StatusOK)
+		})
+	}
+}

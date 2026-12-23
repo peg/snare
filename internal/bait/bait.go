@@ -270,10 +270,11 @@ var bareRepoConfig = regexp.MustCompile(`(?m)^\s*bare\s*=\s*true\s*$`)
 
 // Remove surgically removes a canary from disk using content-matching.
 //
-// For newfile canaries: verifies content hash matches, then deletes file.
+// For newfile canaries: deletes the file if it is unchanged, else cuts the block.
 // For append canaries: finds exact content block in file, removes it, rewrites.
 // Returns an error (does NOT remove) if content has been modified since planting.
-// Pass force=true to remove even if content hash mismatches.
+// Pass force=true to also remove an edited canary; a file snare created is kept
+// as a copy beside it, since it may hold real credentials by now.
 func Remove(c manifest.Canary, force bool, dryRun bool) error {
 	switch c.Mode {
 	case manifest.ModeNewFile:
@@ -296,33 +297,66 @@ func removeNewFile(c manifest.Canary, force bool, dryRun bool) error {
 		return fmt.Errorf("reading %s: %w", c.Path, err)
 	}
 
-	// Verify hash matches what we planted
-	currentHash := manifest.HashContent(string(data))
-	if currentHash != c.ContentHash {
+	edited := manifest.HashContent(string(data)) != c.ContentHash
+	if edited && c.Content != "" {
+		before, after, found := strings.Cut(string(data), c.Content)
+		rest := before + after
+		if found && strings.TrimSpace(rest) == "" {
+			edited = false
+		} else if found && !strings.Contains(rest, c.ID) {
+			return removeAppended(c, force, dryRun)
+		}
+	}
+	if edited {
 		if !force {
 			return fmt.Errorf(
 				"%s: content has changed since planting (hash mismatch)\n"+
 					"  Someone may have added real data to this file.\n"+
-					"  Use --force to remove anyway, or manually edit the file",
+					"  Edit the file to remove the canary, or use --force to move the file aside",
 				c.Path,
 			)
 		}
-		// Force mode: warn but proceed
-		fmt.Printf("  ⚠ %s: content changed since planting — removing anyway (--force)\n", c.Path)
 	}
 
 	if dryRun {
+		if edited {
+			fmt.Printf("[dry-run] would move edited %s aside\n", c.Path)
+			return nil
+		}
 		fmt.Printf("[dry-run] would delete %s\n", c.Path)
 		pruneEmptyParents(c.Path, true)
 		return nil
 	}
 
+	if edited {
+		kept, err := keepCopy(c.Path, data)
+		if err != nil {
+			return fmt.Errorf("copying %s before removal: %w", c.Path, err)
+		}
+		fmt.Printf("  ⚠ %s changed since planting; copy kept at %s. Move back anything you need, then delete it: it still holds the canary.\n", c.Path, kept)
+	}
 	if err := os.Remove(c.Path); err != nil {
 		return fmt.Errorf("removing %s: %w", c.Path, err)
 	}
 	fmt.Printf("  deleted %s\n", c.Path)
 	pruneEmptyParents(c.Path, false)
 	return nil
+}
+
+func keepCopy(path string, data []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".old-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 func pruneEmptyParents(removedPath string, dryRun bool) {

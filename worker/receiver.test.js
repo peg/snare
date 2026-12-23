@@ -315,7 +315,7 @@ describe("integrated receiver admission and evidence", () => {
   });
 
   it("returns the newest page and finds an old proof before limiting a 40-event history", async () => {
-    const { env } = fixture();
+    const { env } = fixture({ STORE_LIMITS: JSON.stringify({ dailyEventsPerNewDevice: 50 }) });
     const owner = await enroll(env);
     await register(env, owner);
     const proof = "a".repeat(32);
@@ -408,16 +408,16 @@ describe("integrated receiver admission and evidence", () => {
     const { env, db, queued } = fixture();
     const owner = await enroll(env);
     await register(env, owner);
-    for (let i = 0; i < 50; i++) expect((await invoke(env, callback(`/flood/${i}`))).status).toBe(200);
+    for (let i = 0; i < 25; i++) expect((await invoke(env, callback(`/flood/${i}`))).status).toBe(200);
     const before = db.changes();
     for (let i = 0; i < 20; i++) {
       const response = await invoke(env, callback(`/over-limit/${i}`));
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("image/gif");
     }
-    expect(db.count("events")).toBe(50);
-    expect(db.count("deliveries")).toBe(50);
-    expect(queued).toHaveLength(50);
+    expect(db.count("events")).toBe(25);
+    expect(db.count("deliveries")).toBe(25);
+    expect(queued).toHaveLength(25);
     expect(db.changes()).toBe(before);
     expect(fetch).not.toHaveBeenCalled();
   });

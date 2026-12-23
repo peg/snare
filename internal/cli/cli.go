@@ -92,9 +92,11 @@ func isSupportedCanaryType(t bait.Type) bool {
 	return false
 }
 
+const noDestinationFix = "no webhook is set here or on the receiver; run `snare config set webhook <url>`"
+
 func webhookSummary(webhookURL string) string {
 	if webhookURL == "" {
-		return "using global snare.sh fallback"
+		return "not set; alerts need a default webhook on the receiver"
 	}
 
 	lower := strings.ToLower(webhookURL)

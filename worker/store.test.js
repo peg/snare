@@ -155,7 +155,7 @@ describe("event admission and evidence", () => {
   });
 
   it("keeps new devices in their own daily pool so throwaway enrollments cannot spend established capacity", async () => {
-    const { db, store } = setup({ dailyEvents: 3, dailyEventsPerDevice: 2, dailyEventsNewDevices: 2 });
+    const { db, store } = setup({ dailyEvents: 3, dailyEventsPerDevice: 2, dailyEventsNewDevices: 2, dailyEventsPerNewDevice: 1 });
     await seed(store);
     for (let i = 0; i < 3; i++) {
       await store.createDevice(`fresh_${i}`, "hash", NOW - DAY);
@@ -169,6 +169,16 @@ describe("event admission and evidence", () => {
     expect(db.count("events")).toBe(4);
     vi.setSystemTime(NOW + DAY);
     expect(await store.saveEvent(event({ token: "fresh_token_2", device_id: "fresh_2" }))).toBe(true);
+  });
+
+  it("caps a new device below an established one until it is a week old", async () => {
+    const { store } = setup({ dailyEventsPerDevice: 3, dailyEventsPerNewDevice: 1 });
+    await store.createDevice("fresh", "hash", NOW - 6 * DAY);
+    await store.registerToken("fresh_token", { device_id: "fresh", webhook_url: "" });
+    const fire = () => store.saveEvent(event({ token: "fresh_token", device_id: "fresh" }));
+    expect([await fire(), await fire()]).toEqual([true, false]);
+    vi.setSystemTime(NOW + 2 * DAY);
+    expect([await fire(), await fire(), await fire(), await fire()]).toEqual([true, true, true, false]);
   });
 
   it("removes month-old devices that never registered a token on the day's first cleanup", async () => {
@@ -379,9 +389,10 @@ describe("durable delivery leases and budgets", () => {
 });
 
 describe("STORE_LIMITS configuration", () => {
-  it("keeps an older dailyEventsPerDevice override valid by widening the new-device pool", () => {
+  it("keeps an older dailyEventsPerDevice override valid and applies it to new devices", () => {
     const limits = storeLimits({ STORE_LIMITS: JSON.stringify({ dailyEventsPerDevice: 400, dailyEvents: 1000 }) });
-    expect(limits.dailyEventsNewDevices).toBe(400);
+    expect(limits).toMatchObject({ dailyEventsNewDevices: 600, dailyEventsPerNewDevice: 250 });
+    expect(storeLimits({ STORE_LIMITS: JSON.stringify({ dailyEventsPerDevice: 500 }) }).dailyEventsNewDevices).toBe(600);
   });
 
   it("validates overrides once and rejects unknown keys, ranges and inverted nesting", () => {

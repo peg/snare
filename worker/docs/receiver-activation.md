@@ -21,9 +21,9 @@ values make the Worker fail closed instead of silently using defaults.
 | Active tokens | 25,000 | 100 |
 | Token records including revoked ownership | 100,000 | 2,000 |
 | Admitted events per UTC day, devices older than 7 days | 1,000 | 50 |
-| Admitted events per UTC day, devices from the last 7 days | 200 | 50 |
+| Admitted events per UTC day, devices from the last 7 days | 600 | 25 |
 | Suppressed events within that daily allowance | 250 | 10 |
-| Retained events | 10,000 | 1,000 |
+| Retained events | 12,000 | 1,000 |
 | Reserved outbound attempts per UTC day | 2,000 | 200 |
 | Stored delivery records | 15,000 | — |
 
@@ -32,7 +32,7 @@ and a per-device bound may not exceed its global bound. New devices have their
 own pool so enrolling throwaway devices cannot use up the allowance of
 established ones. Devices that register no token within 30 days are deleted.
 A refused event logs `CALLBACK_DROPPED reason=event_admission_limited`; alert on
-it in Workers Logs. At the defaults a week of admitted events (8,400) fits in
+it in Workers Logs. At the defaults a week of admitted events (11,200) fits in
 retention; overrides that raise daily events should raise `retainedEvents` too.
 
 Global totals live in a trigger-maintained `counts` table, so an admission check
@@ -60,7 +60,8 @@ requests still consume Worker invocations and database reads. Native source limi
 this load but do not guarantee availability under a distributed flood. A known
 token flood can consume its owner's daily allowance, and devices that flood
 their own tokens can together consume the global daily allowance (with
-defaults, 20 devices), blinding every other tenant until UTC midnight. Use
+defaults, 20 established or 24 new devices, each group exhausting its own pool),
+blinding the other tenants in that pool until UTC midnight. Use
 invite or closed enrollment on any deployment where that matters. These limits accept that
 availability tradeoff to keep stored evidence and outbound work bounded.
 

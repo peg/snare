@@ -76,6 +76,7 @@ func waitForEvent(cfg *config.Config, tokenID, proofID string, timeout time.Dura
 		if probe.OwnedReadable {
 			for _, e := range probe.Events {
 				if match(e) {
+					e.NoDestination = probe.NoDestination
 					return e, nil
 				}
 			}

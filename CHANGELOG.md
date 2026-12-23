@@ -9,6 +9,19 @@ Versioning: [Semantic Versioning](https://semver.org/)
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-23
+
+### Security
+- Go 1.26.12 and `golang.org/x/net` 0.64.0 (GO-2026-7049, GO-2026-7051, GO-2026-7052).
+- `snare disarm --force` and `uninstall --force` no longer delete credentials added to a file Snare created. Snare removes only its own block, or keeps a copy beside the file if the block was edited.
+
+### Fixed
+- `snare arm` and `snare doctor` now fail when a self-hosted receiver has no webhook to alert (needs an updated receiver).
+- `snare prove` works with AWS CLI v1.
+
+### Changed
+- Receivers on Cloudflare admit 600 events a day from devices under a week old (was 200), at most 25 from each (was 50).
+
 ## [0.8.1] - 2026-12-02
 
 v0.8.0 was tagged but never published; v0.8.1 is the first release with its changes.

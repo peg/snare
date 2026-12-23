@@ -159,6 +159,13 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+func (s *Server) destination(reg *tokenReg) string {
+	if reg.WebhookURL != "" && reg.WebhookURL != "use-global" {
+		return reg.WebhookURL
+	}
+	return s.cfg.WebhookURL
+}
+
 func (s *Server) processAlert(token, ip, ua, method, path, timestamp string, isTest bool) {
 	// Look up token registration first so stored events retain ownership
 	// even after a token is later revoked.
@@ -200,13 +207,7 @@ func (s *Server) processAlert(token, ip, ua, method, path, timestamp string, isT
 		log.Printf("insert event error: %v", err)
 	}
 
-	// Determine webhook target
-	webhookURL := s.cfg.WebhookURL // global fallback
-	if reg.WebhookURL != "" && reg.WebhookURL != "use-global" {
-		webhookURL = reg.WebhookURL
-	}
-
-	if webhookURL != "" {
+	if webhookURL := s.destination(reg); webhookURL != "" {
 		deliverWebhook(s.webhookClient, webhookURL, e, reg)
 	}
 }
@@ -572,20 +573,21 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reg, err := s.db.getToken(tokenID)
+	if err != nil {
+		jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	// A revoked token has no destination but was not misconfigured.
+	hasDestination := reg == nil || s.destination(reg) != ""
+
 	if len(events) == 0 {
-		if proofID == "" {
-			reg, err := s.db.getToken(tokenID)
-			if err != nil {
-				jsonResp(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-				return
-			}
-			if reg == nil {
-				// A retained owner alone does not mean detection is registered.
-				jsonResp(w, http.StatusUnauthorized, map[string]string{"error": "token not registered"})
-				return
-			}
+		if proofID == "" && reg == nil {
+			// A retained owner alone does not mean detection is registered.
+			jsonResp(w, http.StatusUnauthorized, map[string]string{"error": "token not registered"})
+			return
 		}
-		jsonResp(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "events": []struct{}{}})
+		jsonResp(w, http.StatusNotFound, map[string]interface{}{"token": tokenID, "events": []struct{}{}, "destination": hasDestination})
 		return
 	}
 
@@ -624,7 +626,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonResp(w, http.StatusOK, map[string]interface{}{
-		"token":  tokenID,
-		"events": out,
+		"token":       tokenID,
+		"events":      out,
+		"destination": hasDestination,
 	})
 }

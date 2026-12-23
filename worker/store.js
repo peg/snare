@@ -17,10 +17,11 @@ export const DEFAULT_STORE_LIMITS = Object.freeze({
   maxTokenRecordsPerDevice: 2000,
   dailyEvents: 1000,
   dailyEventsPerDevice: 50,
-  dailyEventsNewDevices: 200,
+  dailyEventsNewDevices: 600,
+  dailyEventsPerNewDevice: 25,
   dailySuppressedEvents: 250,
   dailySuppressedEventsPerDevice: 10,
-  retainedEvents: 10000,
+  retainedEvents: 12000,
   retainedEventsPerDevice: 1000,
   dailyAttempts: 2000,
   dailyAttemptsPerDevice: 200,
@@ -32,7 +33,7 @@ export const DEFAULT_STORE_LIMITS = Object.freeze({
 const NESTED_LIMITS = [
   ["maxTokensPerDevice", "maxTokens"], ["maxTokens", "maxTokenRecords"],
   ["maxTokenRecordsPerDevice", "maxTokenRecords"], ["dailyEventsPerDevice", "dailyEvents"],
-  ["dailyEventsPerDevice", "dailyEventsNewDevices"],
+  ["dailyEventsPerDevice", "dailyEventsNewDevices"], ["dailyEventsPerNewDevice", "dailyEventsPerDevice"],
   ["dailySuppressedEvents", "dailyEvents"], ["dailySuppressedEventsPerDevice", "dailySuppressedEvents"],
   ["dailySuppressedEventsPerDevice", "dailyEventsPerDevice"], ["maxDestinationsPerEvent", "maxDeliveryRows"],
   ["retainedEventsPerDevice", "retainedEvents"], ["dailyAttemptsPerDevice", "dailyAttempts"],
@@ -40,8 +41,12 @@ const NESTED_LIMITS = [
 
 function validateLimits(limits) {
   if (validated.has(limits)) return limits;
-  // An older override may raise dailyEventsPerDevice above the new-device pool's default.
-  const unset = { dailyEventsNewDevices: Math.max(DEFAULT_STORE_LIMITS.dailyEventsNewDevices, Number(limits.dailyEventsPerDevice) || 0) };
+  // An older override of dailyEventsPerDevice also covers new devices, as it did before they had their own cap.
+  const perDevice = Number(limits.dailyEventsPerDevice) || 0;
+  const unset = {
+    dailyEventsNewDevices: Math.max(DEFAULT_STORE_LIMITS.dailyEventsNewDevices, perDevice),
+    dailyEventsPerNewDevice: Math.min(perDevice || DEFAULT_STORE_LIMITS.dailyEventsPerNewDevice, DEFAULT_STORE_LIMITS.dailyEventsPerNewDevice * 10),
+  };
   const result = Object.fromEntries(Object.entries(DEFAULT_STORE_LIMITS).map(([key, fallback]) => [
     key, integer(limits[key] ?? unset[key] ?? fallback, 1, key === "retentionDays" ? 30 : fallback * 10, key),
   ]));
@@ -215,14 +220,16 @@ export class D1Store {
       WHERE token = ? AND device_id = ? AND revoked = 0 AND revision = ?
       AND (SELECT CASE WHEN created_at > ? THEN ${count("'events_new'", "?")} < ?
         ELSE ${count("'events'", "?")} - ${count("'events_new'", "?")} < ? END FROM devices WHERE device_id = ?)
-      AND (SELECT COUNT(*) FROM events WHERE device_id = ? AND admission_day = ?) < ?
+      AND (SELECT COUNT(*) FROM events WHERE device_id = ? AND admission_day = ?)
+        < (SELECT CASE WHEN created_at > ? THEN ? ELSE ? END FROM devices WHERE device_id = ?)
       AND (? = 0 OR (${count("'suppressed'", "?")} < ?
         AND (SELECT COUNT(*) FROM events WHERE device_id = ? AND suppressed = 1 AND admission_day = ?) < ?))
       AND ${count("'events'")} < ? AND ${count("'events:' || ?")} < ?
       AND ${count("'deliveries'")} + ? <= ?
       ON CONFLICT(event_id) DO NOTHING`, id, milliseconds(event.timestamp), now, day, nonce,
     event.proof_id == null ? null : text(event.proof_id, 128, "proof id"), suppressed, json(event), token, owner, revision,
-    young, day, l.dailyEventsNewDevices, day, day, l.dailyEvents, owner, owner, day, l.dailyEventsPerDevice, suppressed, day, l.dailySuppressedEvents,
+    young, day, l.dailyEventsNewDevices, day, day, l.dailyEvents, owner,
+    owner, day, young, l.dailyEventsPerNewDevice, l.dailyEventsPerDevice, owner, suppressed, day, l.dailySuppressedEvents,
     owner, day, l.dailySuppressedEventsPerDevice, l.retainedEvents, owner, l.retainedEventsPerDevice,
     deliveryMessages.length, l.maxDeliveryRows),
     this.statement(`INSERT INTO counts(name, day, n) SELECT 'events_new', ?, 1 FROM events JOIN devices USING (device_id)

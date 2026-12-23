@@ -480,6 +480,76 @@ func TestRemoveModifiedContent(t *testing.T) {
 	if err := bait.Remove(c, true, false); err != nil {
 		t.Errorf("Remove with --force failed: %v", err)
 	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("edited canary still at %s", path)
+	}
+	copies, _ := filepath.Glob(path + ".old-*")
+	if len(copies) != 1 {
+		t.Fatalf("kept copies = %v, want one", copies)
+	}
+	if kept, _ := os.ReadFile(copies[0]); string(kept) != modified {
+		t.Errorf("kept copy = %q, want the edited file", kept)
+	}
+}
+
+func TestRemoveNewFileAfterDuplicateOrWhitespace(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		edit          func(string) string
+		force, copied bool
+	}{
+		{"duplicated block", func(s string) string { return s + s }, true, true},
+		{"trailing newline", func(s string) string { return s + "\n" }, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			params := testParams(t, bait.TypeAWS)
+			placed, err := bait.Plant(bait.TypeAWS, params, path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.edit(placed.Content)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c := manifest.Canary{ID: params.TokenID, Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+			if tt.force {
+				if err := bait.Remove(c, false, false); err == nil {
+					t.Fatal("removed without --force")
+				}
+			}
+			if err := bait.Remove(c, tt.force, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("%s still exists", path)
+			}
+			if copies, _ := filepath.Glob(path + ".old-*"); (len(copies) == 1) != tt.copied {
+				t.Errorf("copies = %v", copies)
+			}
+		})
+	}
+}
+
+func TestRemoveNewFileKeepsLaterAdditions(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), ".npmrc")
+		params := testParams(t, bait.TypeNPM)
+		placed, err := bait.Plant(bait.TypeNPM, params, path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const added = "//registry.npmjs.org/:_authToken=real\n"
+		if err := os.WriteFile(path, []byte(placed.Content+added), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := manifest.Canary{ID: params.TokenID, Path: path, Mode: placed.Mode, Content: placed.Content, ContentHash: manifest.HashContent(placed.Content)}
+		if err := bait.Remove(c, force, false); err != nil {
+			t.Fatalf("force=%v: %v", force, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != added {
+			t.Errorf("force=%v: file = %q, %v; want only the added line", force, got, err)
+		}
+	}
 }
 
 // TestNoCopyKeptAfterAppend verifies the pre-append copy, a plaintext original
